@@ -70,9 +70,7 @@ test('pictures uploaded before are sized once, and made 1200 px wide in place', 
     const rows = Object.fromEntries(db.prepare('SELECT file, width, height, size FROM media').all().map((r) => [r.file, r]));
     assert.deepEqual([rows['big.png'].width, rows['big.png'].height], [1200, 600]);
     assert.equal((await sharp(path.join(dataDir, 'media', 'big.png')).metadata()).width, 1200);
-    assert.equal((await sharp(path.join(dataDir, 'media-originals', 'big.png')).metadata()).width, 2000);
     assert.deepEqual([rows['small.jpg'].width, rows['small.jpg'].height], [600, 400]);
-    assert.equal(fs.existsSync(path.join(dataDir, 'media-originals', 'small.jpg')), false);
     assert.deepEqual([rows['broken.png'].width, rows['broken.png'].height], [0, 0]);
     // Once: nothing is left to size.
     assert.equal(await fitUploadedPictures({ db, dataDir, log: {} }), 0);

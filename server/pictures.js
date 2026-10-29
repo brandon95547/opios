@@ -59,8 +59,8 @@ async function png(picture) {
 
 // Pictures uploaded before this, once: each is given its size and, if it is wider than an email
 // needs, made 1200 px wide in place, in the format its address names (so the emails and
-// templates that show it get the smaller one). The original is kept in data/media-originals,
-// which is not served. One that cannot be read is given 0 × 0 and left as it is.
+// templates that show it get the smaller one). One that cannot be read is given 0 × 0 and left
+// as it is.
 export async function fitUploadedPictures({ db, dataDir, log = console }) {
   const rows = db.prepare('SELECT id, file FROM media WHERE width IS NULL').all();
   for (const row of rows) {
@@ -75,8 +75,6 @@ export async function fitUploadedPictures({ db, dataDir, log = console }) {
         const p = sharp(before, { animated: gif, limitInputPixels: PIXELS_MAX }).rotate().resize({ width: EMAIL_MAX_WIDTH });
         const kept = row.file.endsWith('.png') ? p.png({ compressionLevel: 9, adaptiveFiltering: true }) : gif ? p.gif() : p.jpeg(JPEG);
         const { data, info } = await kept.toBuffer({ resolveWithObject: true });
-        fs.mkdirSync(path.join(dataDir, 'media-originals'), { recursive: true });
-        fs.copyFileSync(file, path.join(dataDir, 'media-originals', row.file));
         fs.writeFileSync(file, data);
         log.info?.(`Opios: ${row.file} made ${info.width} px wide for email (${before.length} → ${data.length} bytes).`);
         size = { width: info.width, height: info.pageHeight || info.height, bytes: data.length };
