@@ -16,6 +16,9 @@ services:
         OPIOS_BASE_PATH: ${OPIOS_BASE_PATH:-}
     image: opios-app
     restart: unless-stopped
+    # Memory ceiling, so a runaway here cannot take memory from the other sites on the server
+    # (about 75 MB in use on 2026-11-26).
+    mem_limit: ${APP_MEMORY_LIMIT:-512m}
     env_file: .env
     # These win over .env: inside the container Opios listens on every address (only the port
     # published below reaches it) and keeps its data in the mounted folder.
