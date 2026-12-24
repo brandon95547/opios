@@ -486,3 +486,38 @@ test('pictures upload, are checked by their bytes, and are served publicly for m
     await o.close();
   }
 });
+
+test('signup from a website: closed until email is set up, then stored only once confirmed', async () => {
+  const smtp = await startSmtp();
+  const o = await startOpios();
+  const post = (url, fields) => fetch(o.base + url, { method: 'POST', body: new URLSearchParams(fields) })
+    .then(async (r) => ({ status: r.status, body: await r.text() }));
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('POST', '/api/brands', { name: 'Phansora' });
+    assert.deepEqual((await o.call('GET', '/join/open?brand=Phansora')).body, { open: false });
+    assert.equal((await post('/join', { brand: 'Phansora', email: 'new@example.com' })).status, 503);
+
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@example.com' });
+    await o.call('PUT', '/api/settings/general', { publicUrl: 'https://news.example.com', ratePerMinute: 20 });
+    assert.deepEqual((await o.call('GET', '/join/open?brand=Phansora')).body, { open: true });
+    assert.equal((await post('/join', { brand: 'Phansora', email: 'nope' })).status, 400);
+    assert.equal((await post('/join', { brand: 'Phansora', email: 'bot@example.com', company: 'x' })).status, 200);
+    assert.equal(smtp.received.length, 0);
+
+    assert.equal((await post('/join', { brand: 'Phansora', email: ' New@Example.com ' })).status, 200);
+    assert.deepEqual(smtp.received[0].to, ['new@example.com']);
+    assert.equal((await o.call('GET', '/api/contacts')).body.contacts.length, 0);
+
+    const t = smtp.received[0].text.replace(/\r\n/g, '\n').match(/join\/confirm\?t=([\w-]+\.[\w-]+)/)[1];
+    assert.equal((await post(`/join/confirm?t=${t}x`, {})).status, 404);
+    assert.equal((await post(`/join/confirm?t=${t}`, {})).status, 200);
+    const { contacts } = (await o.call('GET', '/api/contacts')).body;
+    assert.equal(contacts[0].email, 'new@example.com');
+    assert.equal(contacts[0].source, 'signup');
+    assert.deepEqual(Object.values(contacts[0].brands), ['subscribed']);
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});

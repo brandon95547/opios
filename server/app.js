@@ -1,4 +1,5 @@
-// The Express app: the API under /api, behind the login, and the public unsubscribe pages under /u.
+// The Express app: the API under /api, behind the login, and the public pages: unsubscribing
+// under /u and signing up under /join.
 import express from 'express';
 import { openDb } from './db.js';
 import { loadKey } from './secrets.js';
@@ -13,6 +14,7 @@ import { fitUploadedPictures } from './pictures.js';
 import { campaignsRouter } from './campaigns.js';
 import { settingsRouter, overviewRouter, exportRouter } from './routes.js';
 import { unsubscribeRouter } from './unsubscribe.js';
+import { joinRouter } from './join.js';
 
 // Changes come only from Opios's own pages: a request another site's page makes is turned away.
 // (The session cookie is SameSite=Lax as well, which already keeps it off such requests.)
@@ -38,7 +40,8 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   const db = openDb(dataDir);
   // Pictures uploaded before uploads were fitted for email: sized once, in the background.
   fitUploadedPictures({ db, dataDir, log }).catch((err) => log.error('Fitting uploaded pictures:', err));
-  const settings = createSettings(db, loadKey(dataDir));
+  const key = loadKey(dataDir);
+  const settings = createSettings(db, key);
   const sender = createSender({ db, settings, log });
   const auth = createAuth(db, { cookiePath: basePath || '/', setupCode, production });
 
@@ -58,6 +61,7 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   // Everything is served under basePath (such as /opios), so Opios can share a domain.
   const site = express.Router();
   site.use('/u', unsubscribeRouter({ db, settings }));
+  site.use('/join', joinRouter({ db, settings, key, log }));
   site.use('/media', mediaFiles(dataDir));
 
   const api = express.Router();
