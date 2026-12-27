@@ -9,6 +9,7 @@
 
 import { DEFAULT_UPDATES_BLOCK } from './updates.js';
 import { DEFAULT_PRODUCTS_BLOCK } from './products.js';
+import { LOOKS, rows, sectionHeading } from './minimal.js';
 
 export const BLOCK_TYPES = {
   masthead: 'Masthead',
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   accent: 'brand',
   font: 'Arial, Helvetica, sans-serif',
   headingFont: '',
+  look: 'classic',
 };
 
 // Fonts every computer and phone has, and web fonts that mail apps able to load them show (Apple
@@ -71,7 +73,7 @@ const DEFAULTS = {
     padding: 8,
   },
   callout: { image: '', title: 'Support our mission', html: '<p>A sentence or two on why it matters, and what support makes possible.</p>', buttonText: 'Make a contribution', buttonHref: '', padding: 28 },
-  image: { src: '', alt: '', href: '', width: 0, align: 'center', padding: 16 },
+  image: { src: '', alt: '', href: '', width: 0, full: false, align: 'center', padding: 16 },
   button: { text: 'Learn more', href: '', background: 'brand', color: '#ffffff', align: 'center', radius: 6, padding: 16 },
   columns: { left: '<p>The left column.</p>', right: '<p>The right column.</p>', leftImage: '', rightImage: '', padding: 16 },
   divider: { color: '#e4e7ec', thickness: 1, padding: 16 },
@@ -140,6 +142,52 @@ export const STARTER_DESIGNS = {
   },
 };
 
+// The Dark starter's colors, and its structure: the message as the opening, a picture with one
+// button, the updates, the products two to a row, what's coming, and a sign-off. Its look is
+// Minimal.
+const DARK_SETTINGS = {
+  background: '#0f0f10',
+  contentBackground: '#0f0f10',
+  textColor: '#b4b4b8',
+  headingColor: '#ffffff',
+  mutedColor: '#9a9aa0',
+  ruleColor: '#2a2a2d',
+  accent: '#ffffff',
+  font: "'Helvetica Neue', Helvetica, Arial, sans-serif",
+  headingFont: '',
+  look: 'minimal',
+};
+
+STARTER_DESIGNS.dark = {
+  name: 'Dark',
+  design: {
+    settings: DARK_SETTINGS,
+    blocks: [
+      block('image', { alt: 'Logo', width: 180, padding: 24 }),
+      block('content', { padding: 8 }),
+      block('image', { alt: '', full: true, padding: 20 }),
+      block('button', { text: 'Take a look', href: '{{brand_url}}', background: '#ececec', color: '#111111', radius: 26, padding: 8 }),
+      block('spacer', { height: 20 }),
+      block('section', { title: 'Better this month', tagline: 'What’s new', padding: 24 }),
+      block('updates', { title: '', limit: 3, showDates: false }),
+      block('section', { title: 'Our products', tagline: 'The suite', padding: 24 }),
+      block('products', { layout: 'grid', columns: 2, showVersions: false }),
+      block('section', { title: 'What we’re working on', tagline: 'Roadmap', padding: 12 }),
+      block('cards', {
+        items: [
+          { title: 'Something new', eyebrow: 'In progress', text: 'A sentence on what it will do.', footnote: '', image: '', href: '' },
+          { title: 'Something later', eyebrow: 'Planned', text: 'A sentence on what it will do.', footnote: '', image: '', href: '' },
+        ],
+        padding: 0,
+      }),
+      block('divider', { color: '#2a2a2d', padding: 24 }),
+      block('text', { html: '<p>Have a question or an idea? Reply to this email.</p>', padding: 8 }),
+      block('divider', { color: '#2a2a2d', padding: 24 }),
+      block('footer', { padding: 8 }),
+    ],
+  },
+};
+
 const HEX = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i;
 const color = (value, fallback) => (value === 'brand' || HEX.test(value || '') ? value : fallback);
 const num = (value, min, max, fallback) => {
@@ -164,10 +212,15 @@ export function normalizeDesign(input) {
     accent: color(s.accent, 'brand'),
     font: font(s.font, DEFAULT_SETTINGS.font),
     headingFont: s.headingFont ? font(s.headingFont, '') : '',
+    look: Object.hasOwn(LOOKS, s.look) ? s.look : DEFAULT_SETTINGS.look,
   };
+  const ids = new Set();
   const blocks = (Array.isArray(input?.blocks) ? input.blocks : []).slice(0, 60).filter((b) => b && b.type in DEFAULTS).map((b) => {
     const d = DEFAULTS[b.type];
-    const base = { id: /^[a-z0-9]{4,16}$/.test(b.id) ? b.id : newId(), type: b.type };
+    // The editor finds a block by its id, so each has one of its own.
+    const id = typeof b.id === 'string' && /^[a-z0-9]{4,16}$/.test(b.id) && !ids.has(b.id) ? b.id : newId();
+    ids.add(id);
+    const base = { id, type: b.type };
     const padding = num(b.padding, 0, 80, d.padding);
     switch (b.type) {
       case 'masthead': return { ...base, eyebrow: str(b.eyebrow, 120), image: str(b.image, 2000), imageWidth: num(b.imageWidth, 120, 536, d.imageWidth), title: str(b.title, 80, d.title), tagline: str(b.tagline, 120), showDate: b.showDate !== false, size: num(b.size, 24, 80, d.size), padding };
@@ -185,7 +238,7 @@ export function normalizeDesign(input) {
         padding,
       };
       case 'callout': return { ...base, image: str(b.image, 2000), title: str(b.title, 120, d.title), html: str(b.html, 20_000, d.html), buttonText: str(b.buttonText, 80, d.buttonText), buttonHref: str(b.buttonHref, 2000), padding };
-      case 'image': return { ...base, src: str(b.src, 2000), alt: str(b.alt, 300), href: str(b.href, 2000), width: num(b.width, 0, 600, 0), align: align(b.align), padding };
+      case 'image': return { ...base, src: str(b.src, 2000), alt: str(b.alt, 300), href: str(b.href, 2000), width: num(b.width, 0, 600, 0), full: b.full === true, align: align(b.align), padding };
       case 'button': return { ...base, text: str(b.text, 120, d.text), href: str(b.href, 2000), background: color(b.background, d.background), color: color(b.color, d.color), align: align(b.align), radius: num(b.radius, 0, 30, d.radius), padding };
       case 'columns': return { ...base, left: str(b.left, 20_000, d.left), right: str(b.right, 20_000, d.right), leftImage: str(b.leftImage, 2000), rightImage: str(b.rightImage, 2000), padding };
       case 'divider': return { ...base, color: color(b.color, d.color), thickness: num(b.thickness, 1, 8, d.thickness), padding };
@@ -213,6 +266,7 @@ const link = (url) => (/^(https?:|mailto:|tel:|#|\{\{)/i.test(String(url || '').
 function theme(d, brand) {
   const accent = d.settings.accent === 'brand' ? brand?.color || '#2f6fed' : d.settings.accent;
   return {
+    look: d.settings.look,
     font: d.settings.font,
     headingFont: d.settings.headingFont || d.settings.font,
     colors: { heading: d.settings.headingColor, text: d.settings.textColor, muted: d.settings.mutedColor, accent, rule: d.settings.ruleColor },
@@ -237,6 +291,8 @@ export function productsOptions(design, brand) {
 // block carries a class (obk-<id>) the editor uses to find it.
 export function designToMjml(design, { brand, preview = false } = {}) {
   const { settings: s, blocks } = normalizeDesign(design);
+  const minimal = s.look === 'minimal';
+  const looks = theme({ settings: s }, brand);
   const brandColor = HEX.test(brand?.color || '') ? brand.color : '#2f6fed';
   const paint = (value) => (value === 'brand' ? brandColor : value);
   const accent = paint(s.accent);
@@ -273,6 +329,10 @@ export function designToMjml(design, { brand, preview = false } = {}) {
         return section(b, `<mj-column background-color="${attr(paint(b.background))}" padding="${b.padding}px 32px">${logo}<mj-text align="${b.align}" color="${attr(paint(b.color))}" font-family="${attr(headingFont)}" font-size="${b.size}px" font-weight="bold" line-height="1.25" padding="0">${text(b.text)}</mj-text></mj-column>`);
       }
       case 'section': {
+        if (minimal) {
+          const top = b.rule ? `<mj-divider border-color="${attr(s.ruleColor)}" border-width="1px" padding="0 32px ${Math.max(b.padding, 24)}px" />` : '';
+          return section(b, `<mj-column>${top}<mj-text padding="0 32px">${sectionHeading(b, looks)}</mj-text></mj-column>`, { padding: b.padding, bottom: 0 });
+        }
         // A short tagline sits on the line beside the heading; a longer one, which wouldn't fit
         // in 600 pixels, goes under the line at the right. Phones leave it out.
         const inline = b.tagline && b.title.length + b.tagline.length <= 30;
@@ -293,6 +353,10 @@ export function designToMjml(design, { brand, preview = false } = {}) {
       case 'products':
         return section(b, '<mj-column><mj-text padding="0">{{products}}</mj-text></mj-column>');
       case 'cards':
+        if (minimal) {
+          const items = b.items.map((i) => ({ name: i.title, text: [i.text, i.footnote].filter(Boolean).join('\n'), label: i.eyebrow, href: i.href }));
+          return section(b, `<mj-column><mj-text padding="4px 32px 0">${rows(items, looks)}</mj-text></mj-column>`, { padding: b.padding, bottom: 0 });
+        }
         return b.items.map((item, i) => {
           const words = `${item.title ? `<p style="margin:0 0 2px;font-family:${headingFont};font-size:21px;line-height:1.2;letter-spacing:1px;text-transform:uppercase;color:${s.headingColor}">${text(item.title)}</p>` : ''}`
             + `${item.eyebrow ? `<p style="margin:0 0 8px;font-family:${s.font};${caps(13, 2)};color:${s.mutedColor}">${text(item.eyebrow)}</p>` : ''}`
@@ -314,7 +378,7 @@ export function designToMjml(design, { brand, preview = false } = {}) {
         return section(b, `${columns}`, { padding: b.padding }) ;
       }
       case 'image': {
-        const shown = picture(b.src, { alt: b.alt, width: b.width || 0, href: b.href, label: 'Picture' });
+        const shown = picture(b.src, { alt: b.alt, width: b.full ? 600 : b.width || 0, href: b.href, label: 'Picture', padding: b.full ? '0' : '0 32px' });
         if (!shown) return '';
         return section(b, `<mj-column>${shown.replace('<mj-image ', `<mj-image align="${b.align}" `)}</mj-column>`, { padding: b.padding });
       }
@@ -367,7 +431,10 @@ export function designToMjml(design, { brand, preview = false } = {}) {
     .ob-rich h1, .ob-rich h2, .ob-rich h3 { font-family: ${headingFont}; color: ${s.headingColor}; }
     .ob-rich h1 { margin: 8px 0 12px; font-size: 30px; line-height: 1.2; }
     .ob-rich h2 { margin: 8px 0 10px; font-size: 24px; line-height: 1.25; }
-    .ob-rich h3 { margin: 8px 0 8px; font-size: 19px; line-height: 1.3; }
+    .ob-rich h3 { margin: 8px 0 8px; font-size: 19px; line-height: 1.3; }${minimal ? `
+    .ob-rich h1, .ob-rich h2 { font-weight: 300; }
+    .ob-rich h1 { font-size: 38px; line-height: 1.15; }
+    .ob-rich h2 { font-size: 26px; }` : ''}
     .ob-rich a { color: ${accent}; }
     .ob-rich img { max-width: 100%; height: auto; border: 0; }
     .ob-rich ul, .ob-rich ol { margin: 0 0 16px; padding-left: 24px; }
@@ -380,6 +447,9 @@ export function designToMjml(design, { brand, preview = false } = {}) {
   <mj-style>
     @media only screen and (max-width: 480px) {
       .ob-col { max-width: 100% !important; margin-right: 0 !important; }
+${minimal ? `      .ob-rich h1 { font-size: 32px !important; }
+` : ''}      .ob-half { width: 47.5% !important; margin-right: 5% !important; }
+      .ob-half-end { margin-right: 0 !important; }
       .ob-hide-small { display: none !important; }
       .ob-section-title { font-size: 24px !important; letter-spacing: 2px !important; white-space: normal !important; }
       .ob-masthead-title div { font-size: 40px !important; }

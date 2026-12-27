@@ -27,6 +27,7 @@ export function pickedUpdates(candidates, ids) {
 export const selectUpdates = (candidates, { mode, ids, limit }) => (mode === 'pick' ? pickedUpdates(candidates, ids) : autoUpdates(candidates, limit));
 
 import { capsLink, esc, fluidGrid, line, safeHref } from './layout.js';
+import { rows as minimalRows, updateRow } from './minimal.js';
 
 export function formatDay(iso, timeZone) {
   try {
@@ -51,6 +52,11 @@ export function renderUpdatesHtml(updates, options = {}) {
     ? `<tr><td style="padding:24px 32px 4px;font-family:${headingFont};font-size:21px;line-height:1.3;font-weight:bold;color:${c.heading}">${esc(o.title)}</td></tr>`
     : '';
   const table = (rows) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">${heading}${rows}</table>`;
+
+  if (o.look === 'minimal' && o.layout === 'list') {
+    const items = updates.map((u) => updateRow(u, { showProducts: o.showProducts, date: date(u) }));
+    return table(`<tr><td style="padding:4px 32px 0">${minimalRows(items, { font, colors: c })}</td></tr>`);
+  }
 
   if (o.layout === 'bullets') {
     // Bullets as a table (a cell for the dot, one for the words), since mail apps indent a real

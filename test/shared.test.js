@@ -142,3 +142,37 @@ test('the Classic template follows the rules for email that works in every commo
   assert.equal((html.match(/&bull;|•/g) || []).length, 3, 'the updates as bullets');
   assert.match(html, /Georgia/, 'a fallback for the web font');
 });
+
+test('the Dark template: the Minimal look, products two to a row, and the roadmap as rows', async () => {
+  const { default: mjml } = await import('mjml');
+  const { STARTER_DESIGNS, designToMjml, normalizeDesign, productsOptions, updatesOptions } = await import('../shared/design.js');
+  const { renderUpdatesHtml } = await import('../shared/updates.js');
+  const { renderProductsHtml } = await import('../shared/products.js');
+  const design = structuredClone(STARTER_DESIGNS.dark.design);
+  design.blocks.filter((b) => b.type === 'image').forEach((b) => { b.src = 'https://example.com/picture.jpg'; });
+  const { html: template, errors } = await mjml(designToMjml(design), { validationLevel: 'soft' });
+  assert.deepEqual(errors, []);
+  const updates = [{ id: 1, kind: 'new', title: 'Six new looks', body: 'From <film> noir.', link: 'javascript:alert(1)', product_name: 'Studio', happened_at: '2026-12-20T12:00:00Z' }];
+  const products = [1, 2, 3].map((n) => ({ id: n, name: `Product ${n}`, version: '1.0', description: 'What it does.', url: 'https://example.com/p', image_url: 'https://example.com/p.jpg' }));
+  const html = renderEmail({
+    templateHtml: template, bodyHtml: '<p>Hi.</p>', general: {}, contact: {}, subject: 'News', unsubscribeUrl: 'https://example.com/u',
+    updatesHtml: renderUpdatesHtml(updates, updatesOptions(design)), productsHtml: renderProductsHtml(products, productsOptions(design)),
+  });
+  assert.ok(Buffer.byteLength(html) < 102 * 1024, 'under Gmail’s clipping limit');
+  assert.match(html, /<img[^>]* width="600"/, 'the opening picture, edge to edge');
+  assert.match(html, /Six new looks\. From &lt;film&gt; noir\./, 'an update as one line of words, escaped');
+  assert.doesNotMatch(html, /javascript:/);
+  assert.equal((html.match(/class="ob-half/g) || []).length, 3, 'products two to a row, on a phone too');
+  assert.equal((html.match(/class="ob-half ob-half-end"/g) || []).length, 1, 'the second of a row ends it');
+  assert.match(html, /border-radius:14px[^>]*>In progress</, 'a roadmap row with its label');
+  assert.equal(normalizeDesign({ settings: { look: 'nope' } }).settings.look, 'classic', 'an unknown look is Classic');
+  assert.equal(normalizeDesign({ settings: {} }).settings.look, 'classic', 'templates saved before looks stay Classic');
+});
+
+test('every block of a design has an id of its own, whatever was sent', async () => {
+  const { normalizeDesign } = await import('../shared/design.js');
+  const { blocks } = normalizeDesign({ blocks: [{ type: 'text', id: 'same1' }, { type: 'text', id: 'same1' }, { type: 'text' }, { type: 'text', id: undefined }] });
+  assert.equal(blocks[0].id, 'same1', 'a good id is kept');
+  assert.equal(new Set(blocks.map((b) => b.id)).size, 4);
+  assert.ok(blocks.every((b) => typeof b.id === 'string'));
+});

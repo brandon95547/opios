@@ -3,6 +3,7 @@
 // of two or three cards to a row; one to a row on a phone. Filled in when a message is sent, from
 // the products in Settings › Brands, so a new version shows in the next email without editing it.
 import { INNER, capsLink, esc, fluidGrid, safeHref, twoColumns } from './layout.js';
+import { productCards } from './minimal.js';
 
 export const DEFAULT_PRODUCTS_BLOCK = { productIds: [], layout: 'rows', columns: 3, showVersions: true, showImages: true, linkLabel: 'Learn more' };
 
@@ -28,6 +29,11 @@ export function renderProductsHtml(products, options = {}) {
   const version = (p, align) => (o.showVersions && p.version ? `<p style="margin:0 0 10px;font-family:${font};font-size:13px;line-height:1.4;letter-spacing:2px;text-align:${align};color:${c.muted}">${esc(/^v/i.test(p.version) ? p.version : `v${p.version}`)}</p>` : '');
   const more = (p) => (safeHref(p.url) ? `<p style="margin:0">${capsLink(p.url, o.linkLabel || 'Learn more', c.heading, font)}</p>` : '');
 
+  const columns = o.columns === 2 ? 2 : 3;
+  if (o.look === 'minimal' && o.layout === 'grid') {
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 32px 0">${productCards(products, { ...o, columns, font, colors: c }, fluidGrid)}</td></tr></table>`;
+  }
+
   if (o.layout !== 'grid') {
     const PICTURE = 188;
     const rows = products.map((p) => {
@@ -46,7 +52,6 @@ export function renderProductsHtml(products, options = {}) {
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:8px 32px 0">${rows}</td></tr></table>`;
   }
 
-  const columns = o.columns === 2 ? 2 : 3;
   const grid = fluidGrid(products, { columns, gap: 20, align: 'center' }, (p, width) => {
     const picture = o.showImages && safeHref(p.image_url)
       ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" width="${width}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;margin:0 0 14px">`

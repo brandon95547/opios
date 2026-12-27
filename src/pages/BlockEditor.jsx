@@ -245,7 +245,7 @@ export default function BlockEditor({ template, brands, general }) {
           <section className="card stack">
             <div className="segmented" role="group" aria-label="Edit">
               <button type="button" aria-pressed={tab === 'blocks'} onClick={() => setTab('blocks')}>Blocks</button>
-              <button type="button" aria-pressed={tab === 'style'} onClick={() => setTab('style')}>Colors and font</button>
+              <button type="button" aria-pressed={tab === 'style'} onClick={() => setTab('style')}>Look and colors</button>
             </div>
             {tab === 'style' ? (
               <StyleSettings settings={design.settings} onChange={(settings) => setDesign((d) => ({ ...d, settings }))} brand={brand} />
@@ -277,7 +277,7 @@ export default function BlockEditor({ template, brands, general }) {
                 {block && (
                   <div className="block-settings">
                     <h2 className="card-title">{BLOCK_TYPES[block.type]}</h2>
-                    <BlockSettings key={block.id} block={block} onChange={updateBlock} brand={brand} />
+                    <BlockSettings look={design.settings.look} key={block.id} block={block} onChange={updateBlock} brand={brand} />
                   </div>
                 )}
               </>

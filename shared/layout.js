@@ -14,13 +14,13 @@ export const safeHref = (url) => {
 export const INNER = 536;
 
 // Items in `columns` columns, `gap` pixels apart. render(item, width) gives one item's HTML.
-export function fluidGrid(items, { columns, gap = 24, align = 'left' }, render) {
+export function fluidGrid(items, { columns, gap = 24, align = 'left', className = 'ob-col' }, render) {
   if (!items.length) return '';
   const n = Math.max(1, Math.min(columns, items.length));
   const width = Math.floor((INNER - gap * (n - 1)) / n);
   const rows = [];
   for (let i = 0; i < items.length; i += n) rows.push(items.slice(i, i + n));
-  const cell = (item, i, count) => `<div class="ob-col" style="display:inline-block;width:100%;max-width:${width}px;vertical-align:top;font-size:16px;text-align:left${i < count - 1 ? `;margin-right:${gap}px` : ''}">${render(item, width)}</div>`;
+  const cell = (item, i, count) => `<div class="${className}${className === 'ob-half' && i % 2 ? ' ob-half-end' : ''}" style="display:inline-block;width:100%;max-width:${width}px;vertical-align:top;font-size:16px;text-align:left${i < count - 1 ? `;margin-right:${gap}px` : ''}">${render(item, width)}</div>`;
   const body = rows.map((row) => {
     const outlookCells = row.map((item, i) => `${i ? '<!--[if mso]></td><td width="' + width + '" valign="top" style="padding-left:' + gap + 'px"><![endif]-->' : ''}${cell(item, i, row.length)}`).join('');
     return `<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" align="${align}"><tr><td width="${width}" valign="top"><![endif]-->${outlookCells}<!--[if mso]></td></tr></table><![endif]-->`;

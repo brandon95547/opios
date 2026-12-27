@@ -2,6 +2,7 @@
 import { useId } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { FONTS } from '../../shared/design.js';
+import { LOOKS } from '../../shared/minimal.js';
 import Editor from './Editor.jsx';
 import MediaPicker from './MediaPicker.jsx';
 
@@ -141,7 +142,8 @@ function ProductPicker({ products, ids, onChange }) {
   );
 }
 
-export function BlockSettings({ block, onChange, brand }) {
+export function BlockSettings({ block, onChange, brand, look }) {
+  const minimal = look === 'minimal';
   const set = (patch) => onChange({ ...block, ...patch });
   const brandColor = brand?.color || '#2f6fed';
   const padding = <NumberField label="Space above and below" value={block.padding} min={0} max={80} onChange={(padding) => set({ padding })} />;
@@ -168,8 +170,8 @@ export function BlockSettings({ block, onChange, brand }) {
     case 'section':
       return (
         <div className="stack">
-          <TextField label="Heading" value={block.title} onChange={(title) => set({ title })} maxLength={60} hint="Shown in capitals." />
-          <TextField label="Small words on the right (optional)" value={block.tagline} onChange={(tagline) => set({ tagline })} maxLength={80} hint="Hidden on phones, where there’s no room." />
+          <TextField label="Heading" value={block.title} onChange={(title) => set({ title })} maxLength={60} hint={minimal ? undefined : 'Shown in capitals.'} />
+          <TextField label={minimal ? 'Small label above (optional)' : 'Small words on the right (optional)'} value={block.tagline} onChange={(tagline) => set({ tagline })} maxLength={80} hint={minimal ? undefined : 'Hidden on phones, where there’s no room.'} />
           <Check label="A line above the heading" checked={block.rule} onChange={(rule) => set({ rule })} />
           {padding}
         </div>
@@ -191,7 +193,7 @@ export function BlockSettings({ block, onChange, brand }) {
     case 'cards':
       return (
         <div className="stack">
-          <p className="muted">Each card: a picture beside its words. Good for what’s coming soon.</p>
+          <p className="muted">{minimal ? 'Each card is a row: its title and words, and the small words in an outline at the right. The Minimal look leaves out the pictures. Good for a roadmap.' : 'Each card: a picture beside its words. Good for what’s coming soon.'}</p>
           <ItemList
             items={block.items}
             onChange={(items) => set({ items })}
@@ -280,6 +282,7 @@ export function BlockSettings({ block, onChange, brand }) {
           <MediaPicker label="Picture" value={block.src} onChange={(src) => set({ src })} />
           <TextField label="Description" value={block.alt} onChange={(alt) => set({ alt })} maxLength={300} hint="Shown when pictures are off, and read aloud by screen readers." />
           <TextField label="Link (optional)" value={block.href} onChange={(href) => set({ href })} placeholder="https://" />
+          <Check label="Edge to edge, across the whole email" checked={block.full} onChange={(full) => set({ full })} />
           <div className="field-row">
             <NumberField label="Width (0 = full)" value={block.width} min={0} max={600} onChange={(width) => set({ width })} />
             {padding}
@@ -364,6 +367,8 @@ export function StyleSettings({ settings, onChange, brand }) {
   const brandColor = brand?.color || '#2f6fed';
   return (
     <div className="stack">
+      <Segmented label="Look" value={settings.look} options={Object.entries(LOOKS)} onChange={(look) => set({ look })} />
+      <p className="field-hint">{settings.look === 'minimal' ? 'Thin headings in plain letters, rounded pictures and simple rows.' : 'Headings in capitals, magazine style.'}</p>
       <ColorField label="Links and highlights" value={settings.accent} onChange={(accent) => set({ accent })} allowBrand brandColor={brandColor} />
       <div className="field-row">
         <ColorField label="Page background" value={settings.background} onChange={(background) => set({ background })} />
