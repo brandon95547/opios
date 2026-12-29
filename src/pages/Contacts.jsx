@@ -1,7 +1,7 @@
 // Contacts: everyone you can send to, filed in lists. Add one by hand, import a CSV, export, or
 // select several and change them together.
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Download, ListMinus, Pencil, Plus, Search, Trash2, Upload, UserCheck, UserMinus, Users } from 'lucide-react';
 import { api, apiUrl } from '../api.js';
 import { Badge, Dialog, Empty, ErrorNote, Loading, PageHeader, formatDate, number, plural, useConfirm, useLoad, useToast } from '../ui.jsx';
@@ -158,12 +158,22 @@ export default function Contacts() {
   const listId = Number(params.get('list')) || 0;
   const status = params.get('status') || '';
   const brandFilter = Number(params.get('brand')) || 0;
-  const query = params.get('q') || '';
+  // The box keeps what was typed, because the address catches up a moment later. It reads the
+  // address again only when something else changed it: a link, or Back.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [query, setQuery] = useState(() => params.get('q') || '');
+  const [seenKey, setSeenKey] = useState(location.key);
+  if (location.key !== seenKey) {
+    setSeenKey(location.key);
+    if (navigationType === 'POP' || !location.state?.typed) setQuery(params.get('q') || '');
+  }
 
   const setFilter = (patch) => {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) { if (v) next.set(k, v); else next.delete(k); }
-    setParams(next, { replace: true });
+    for (const [k, v] of Object.entries({ q: query, ...patch })) { if (v) next.set(k, v); else next.delete(k); }
+    if ('q' in patch) setQuery(patch.q);
+    setParams(next, { replace: true, state: { typed: true } });
     setPage(0);
   };
 
