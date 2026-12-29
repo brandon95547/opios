@@ -185,13 +185,19 @@ export function campaignsRouter({ db, settings, sender }) {
     res.json({ ok: true });
   });
 
-  // A new draft with the same subject, message, template and recipients.
+  // A new draft with the same subject, message, template, recipients and product updates.
   router.post('/campaigns/:id/duplicate', (req, res) => {
     const c = get(idParam(req));
     const templateId = c.template_id && db.prepare('SELECT 1 FROM templates WHERE id = ?').get(c.template_id) ? c.template_id : null;
     const brandId = getBrand(db, c.brand_id)?.id ?? null;
-    const { lastInsertRowid } = db.prepare(`INSERT INTO campaigns (subject, preheader, template_id, brand_id, body_html, audience, updates_mode, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?)`).run(c.subject, c.preheader, templateId, brandId, c.body_html, JSON.stringify(c.audience), now(), now());
+    // A message that has gone out carries updates that now count as sent, so automatic mode would
+    // leave them out: the copy picks the ones it carried, less any since taken back to draft.
+    const carried = db.prepare(`SELECT u.id, u.status FROM campaign_updates cu JOIN updates u ON u.id = cu.update_id
+      WHERE cu.campaign_id = ? ORDER BY cu.position`).all(c.id);
+    const mode = carried.length ? 'pick' : c.updates_mode;
+    const chosen = carried.length ? carried.filter((u) => u.status === 'published').map((u) => u.id) : c.update_ids;
+    const { lastInsertRowid } = db.prepare(`INSERT INTO campaigns (subject, preheader, template_id, brand_id, body_html, audience, updates_mode, update_ids, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.subject, c.preheader, templateId, brandId, c.body_html, JSON.stringify(c.audience), mode, JSON.stringify(chosen), now(), now());
     res.status(201).json(get(Number(lastInsertRowid)));
   });
 

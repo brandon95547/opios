@@ -577,6 +577,30 @@ test('brands: updates go into the brand’s newsletter once, to its subscribers,
     await send('November');
     assert.doesNotMatch(smtp.received.at(-1).text, /Spine templates/);
 
+    // A copy of a message that went out carries the same updates, though they count as sent now.
+    const carried = updates.filter((u) => u.sent).map((u) => u.id);
+    const duplicate = async (id) => (await o.call('POST', `/api/campaigns/${id}/duplicate`)).body;
+    const again = await duplicate(first.id);
+    assert.equal(again.updates_mode, 'pick');
+    assert.deepEqual(again.update_ids, carried);
+    await o.call('POST', `/api/campaigns/${again.id}/send`);
+    await o.waitUntilSent(again.id);
+    assert.match(smtp.received.at(-1).text, /Spine templates/);
+    assert.match(smtp.received.at(-1).text, /Lyric captions/);
+
+    // A copy of a draft keeps its choice: picked ones in their order, or automatic.
+    const picked = (await o.call('POST', '/api/campaigns', { brand_id: phansora.id })).body;
+    assert.equal((await duplicate(picked.id)).updates_mode, 'auto');
+    await o.call('PUT', `/api/campaigns/${picked.id}`, { updates_mode: 'pick', update_ids: [...carried].reverse() });
+    const pickedCopy = await duplicate(picked.id);
+    assert.equal(pickedCopy.updates_mode, 'pick');
+    assert.deepEqual(pickedCopy.update_ids, [...carried].reverse());
+
+    // An update taken back to draft since it went out is not carried again.
+    const [kept, takenBack] = updates.filter((u) => u.sent);
+    await o.call('PUT', `/api/updates/${takenBack.id}`, { ...takenBack, status: 'draft' });
+    assert.deepEqual((await duplicate(first.id)).update_ids, [kept.id]);
+
     // Unsubscribing from Phansora leaves Skylanex alone.
     await fetch(`${o.base}/u/${link[1]}?b=${phansora.id}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
     const ann = (await o.call('GET', '/api/contacts')).body.contacts.find((c) => c.email === 'ann@example.com');
