@@ -12,6 +12,7 @@ A simple newsletter system. Keep your contacts, design a template, write a messa
   - The report shows who got it and what failed.
   - A wrong password or a full daily quota pauses sending, with the reason. Fix it, then resume.
   - Failed emails can be sent again.
+  - When the mail server says an address doesn't exist, the contact is set aside (shown as **Bounced**) and gets nothing more, until you correct the address or choose to send to it again. This covers refusals made while sending. A bounce that comes back later as an email, as Gmail's do, isn't read: unsubscribe or correct that contact yourself.
 - **Personal touches**: `{{first_name}}`, `{{last_name}}`, `{{email}}`, `{{brand_heading}}` and the rest, in the subject, the message or the template. A fallback covers empty names: `{{first_name|there}}`.
 - **Your data**: download every contact as a CSV, or the whole database as one file, from Settings.
 - **One login**: created on the first visit. Your email password is stored encrypted.

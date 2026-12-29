@@ -9,7 +9,7 @@ import { number, plural } from '../ui.jsx';
 const SHOWN = 200;
 const nameOf = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ');
 
-const reachable = (contacts, brandId) => contacts.filter((c) => c.status === 'subscribed' && (!brandId || c.brands?.[brandId] === 'subscribed'));
+const reachable = (contacts, brandId) => contacts.filter((c) => c.status === 'subscribed' && !c.bounced_at && (!brandId || c.brands?.[brandId] === 'subscribed'));
 
 export function audienceSize(audience, contacts, brandId = null) {
   const subscribed = reachable(contacts, brandId);

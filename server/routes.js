@@ -80,7 +80,7 @@ export function exportRouter({ db }) {
 export function overviewRouter({ db, settings }) {
   const router = express.Router();
   router.get('/overview', (req, res) => {
-    const contacts = db.prepare(`SELECT COALESCE(SUM(status = 'subscribed'), 0) AS subscribed,
+    const contacts = db.prepare(`SELECT COALESCE(SUM(status = 'subscribed' AND bounced_at IS NULL), 0) AS subscribed,
       COALESCE(SUM(status = 'unsubscribed'), 0) AS unsubscribed FROM contacts`).get();
     const campaigns = db.prepare(`SELECT COALESCE(SUM(status = 'draft'), 0) AS drafts,
       COALESCE(SUM(status IN ('sending', 'paused')), 0) AS sending,

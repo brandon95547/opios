@@ -1,19 +1,20 @@
 // Sends messages in the background, one email at a time at the speed set in Settings, so a long
 // list never trips the email account's limits. It picks up where it left off after a restart.
 import { now } from './db.js';
-import { createTransport, buildMessage, isAccountProblem, describeError } from './mailer.js';
+import { createTransport, buildMessage, isAccountProblem, isDeadAddress, describeError } from './mailer.js';
 import { unsubscribeFor } from './settings.js';
 
 export function createSender({ db, settings, log = console }) {
   const q = {
     nextCampaign: db.prepare("SELECT * FROM campaigns WHERE status = 'sending' ORDER BY started_at, id LIMIT 1"),
     nextRecipient: db.prepare(`
-      SELECT r.id, COALESCE(c.email, r.email) AS email, c.first_name, c.last_name, c.status AS contact_status, c.token,
+      SELECT r.id, COALESCE(c.email, r.email) AS email, c.first_name, c.last_name, c.status AS contact_status, c.token, c.id AS contact_id, c.bounced_at,
         (SELECT s.status FROM subscriptions s WHERE s.contact_id = c.id AND s.brand_id = ?) AS brand_status
       FROM campaign_recipients r LEFT JOIN contacts c ON c.id = r.contact_id
       WHERE r.campaign_id = ? AND r.status = 'pending' ORDER BY r.id LIMIT 1`),
     brand: db.prepare('SELECT * FROM brands WHERE id = ?'),
     mark: db.prepare('UPDATE campaign_recipients SET status = ?, error = ?, sent_at = ? WHERE id = ?'),
+    setAside: db.prepare('UPDATE contacts SET bounced_at = ?, bounce_reason = ?, updated_at = ? WHERE id = ?'),
     finish: db.prepare("UPDATE campaigns SET status = 'sent', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'sending'"),
     pause: db.prepare("UPDATE campaigns SET status = 'paused', pause_reason = ?, updated_at = ? WHERE id = ? AND status = 'sending'"),
   };
@@ -66,6 +67,10 @@ export function createSender({ db, settings, log = console }) {
       q.mark.run('skipped', 'Unsubscribed before this was sent.', null, r.id);
       return true;
     }
+    if (r.bounced_at) {
+      q.mark.run('skipped', 'This address doesn’t exist, so it has been set aside.', null, r.id);
+      return true;
+    }
     const brand = campaign.brand_id ? q.brand.get(campaign.brand_id) || null : null;
     const smtp = settings.smtp();
     if (!settings.smtpReady(smtp)) {
@@ -92,7 +97,11 @@ export function createSender({ db, settings, log = console }) {
         disconnect();
         return true;
       }
-      q.mark.run('failed', describeError(err, smtp), null, r.id);
+      const reason = describeError(err, smtp);
+      if (isDeadAddress(err)) {
+        q.setAside.run(now(), reason, now(), r.contact_id);
+        q.mark.run('failed', `This address doesn’t exist, so it has been set aside. ${reason}`, null, r.id);
+      } else q.mark.run('failed', reason, null, r.id);
     }
     await pauseFor(60_000 / Math.max(1, general.ratePerMinute));
     return true;

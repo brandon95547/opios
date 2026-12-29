@@ -202,6 +202,11 @@ const MIGRATIONS = [
       PRIMARY KEY (email, brand_id)
     );
   `),
+  // An address the mail server said doesn't exist is set aside: nothing more is sent to it.
+  (db) => db.exec(`
+    ALTER TABLE contacts ADD COLUMN bounced_at TEXT;
+    ALTER TABLE contacts ADD COLUMN bounce_reason TEXT;
+  `),
 ];
 
 function migrate(db) {

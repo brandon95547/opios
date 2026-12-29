@@ -21,6 +21,10 @@ const COUNTS = `COUNT(r.id) AS total,
   COALESCE(SUM(r.status = 'skipped'), 0) AS skipped,
   COALESCE(SUM(r.status IN ('pending', 'sending')), 0) AS waiting`;
 
+// Failed emails worth sending again: not those to an address that has been set aside.
+const RETRYABLE = `status = 'failed' AND NOT EXISTS (SELECT 1 FROM contacts c
+  WHERE c.id = campaign_recipients.contact_id AND c.bounced_at IS NOT NULL)`;
+
 // Who a message goes to: everyone subscribed, the subscribed people on some lists, or people
 // picked one by one. A brand's message goes only to people subscribed to that brand.
 export function cleanAudience(a) {
@@ -30,7 +34,7 @@ export function cleanAudience(a) {
 
 export function resolveAudience(db, audience, brandId = null) {
   const a = cleanAudience(audience);
-  const subscribed = `c.status = 'subscribed' AND (:brand IS NULL OR EXISTS (SELECT 1 FROM subscriptions s
+  const subscribed = `c.status = 'subscribed' AND c.bounced_at IS NULL AND (:brand IS NULL OR EXISTS (SELECT 1 FROM subscriptions s
     WHERE s.contact_id = c.id AND s.brand_id = :brand AND s.status = 'subscribed'))`;
   const brand = brandId || null;
   if (a.type === 'all') return db.prepare(`SELECT c.id, c.email FROM contacts c WHERE ${subscribed} ORDER BY c.id`).all({ brand });
@@ -83,6 +87,7 @@ export function campaignsRouter({ db, settings, sender }) {
     const { current_template_html: current, ...rest } = c;
     return {
       ...rest,
+      retryable: db.prepare(`SELECT COUNT(*) AS n FROM campaign_recipients WHERE campaign_id = ? AND ${RETRYABLE}`).get(id).n,
       audience: cleanAudience(JSON.parse(c.audience)),
       update_ids: JSON.parse(c.update_ids || '[]'),
       template_html: c.template_html ?? current ?? null,
@@ -251,7 +256,7 @@ export function campaignsRouter({ db, settings, sender }) {
     if (!['sent', 'cancelled', 'paused'].includes(c.status)) fail(409, 'Wait until this message has finished sending.');
     if (!settings.smtpReady()) fail(400, 'Set up the email account in Settings first.');
     transaction(db, () => {
-      const { changes } = db.prepare("UPDATE campaign_recipients SET status = 'pending', error = NULL WHERE campaign_id = ? AND status = 'failed'").run(c.id);
+      const { changes } = db.prepare(`UPDATE campaign_recipients SET status = 'pending', error = NULL WHERE campaign_id = ? AND ${RETRYABLE}`).run(c.id);
       if (!changes) fail(400, 'Nothing failed, so there is nothing to send again.');
       db.prepare("UPDATE campaigns SET status = 'sending', pause_reason = NULL, finished_at = NULL, updated_at = ? WHERE id = ?").run(now(), c.id);
     });

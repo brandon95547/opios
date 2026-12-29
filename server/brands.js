@@ -18,7 +18,7 @@ const webAddress = (value, label) => {
 const BRAND_LIST = `
   SELECT b.*,
     (SELECT COUNT(*) FROM subscriptions s JOIN contacts c ON c.id = s.contact_id
-      WHERE s.brand_id = b.id AND s.status = 'subscribed' AND c.status = 'subscribed') AS subscribers,
+      WHERE s.brand_id = b.id AND s.status = 'subscribed' AND c.status = 'subscribed' AND c.bounced_at IS NULL) AS subscribers,
     (SELECT COUNT(*) FROM updates u JOIN products p ON p.id = u.product_id WHERE p.brand_id = b.id) AS updates
   FROM brands b ORDER BY b.name COLLATE NOCASE`;
 

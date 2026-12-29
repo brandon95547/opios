@@ -118,6 +118,8 @@ export function joinRouter({ db, settings, key, log = console }) {
         .run(link.email, newToken(), now(), now());
       const { id } = db.prepare('SELECT id FROM contacts WHERE email = ?').get(link.email);
       restoreOptOut(db, id, link.email);
+      // They opened the emailed link, so the address works.
+      db.prepare('UPDATE contacts SET bounced_at = NULL, bounce_reason = NULL WHERE id = ?').run(id);
       subscribeToBrand(db, id, link.brand.id);
     });
     return say(res, 200, 'You’re subscribed', `${link.email} will get ${link.brand.heading || link.brand.name}.`);

@@ -137,6 +137,7 @@ const BADGES = {
   cancelled: ['Stopped', 'gray'],
   subscribed: ['Subscribed', 'green'],
   unsubscribed: ['Unsubscribed', 'gray'],
+  bounced: ['Bounced', 'red'],
   pending: ['Waiting', 'blue'],
   failed: ['Failed', 'red'],
   skipped: ['Not sent', 'gray'],

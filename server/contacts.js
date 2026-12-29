@@ -11,7 +11,7 @@ import { keepOptOuts, restoreOptOut } from './optouts.js';
 
 export const newToken = () => crypto.randomBytes(18).toString('base64url');
 
-const CONTACT_COLUMNS = `c.id, c.email, c.first_name, c.last_name, c.status, c.source, c.created_at, c.updated_at, c.unsubscribed_at,
+const CONTACT_COLUMNS = `c.id, c.email, c.first_name, c.last_name, c.status, c.source, c.created_at, c.updated_at, c.unsubscribed_at, c.bounced_at, c.bounce_reason,
   (SELECT json_group_array(list_id) FROM contact_lists WHERE contact_id = c.id) AS list_ids,
   (SELECT json_group_object(brand_id, status) FROM subscriptions WHERE contact_id = c.id) AS brands`;
 
@@ -58,7 +58,7 @@ export function contactsRouter({ db }) {
   const getContact = (id) => asContact(db.prepare(`SELECT ${CONTACT_COLUMNS} FROM contacts c WHERE c.id = ?`).get(id));
 
   const allLists = () => db.prepare(`
-    SELECT l.id, l.name, l.created_at, COUNT(c.id) AS count, COALESCE(SUM(c.status = 'subscribed'), 0) AS subscribed
+    SELECT l.id, l.name, l.created_at, COUNT(c.id) AS count, COALESCE(SUM(c.status = 'subscribed' AND c.bounced_at IS NULL), 0) AS subscribed
     FROM lists l LEFT JOIN contact_lists cl ON cl.list_id = l.id LEFT JOIN contacts c ON c.id = cl.contact_id
     GROUP BY l.id ORDER BY l.name COLLATE NOCASE`).all();
 
@@ -128,6 +128,8 @@ export function contactsRouter({ db }) {
       db.prepare(`UPDATE contacts SET email = ?, first_name = ?, last_name = ?, status = ?, updated_at = ?,
         unsubscribed_at = CASE WHEN ? = 'unsubscribed' THEN COALESCE(unsubscribed_at, ?) ELSE NULL END WHERE id = ?`)
         .run(c.email, c.first_name, c.last_name, status, now(), status, now(), id);
+      // Another address, or a wish to try this one again, ends its being set aside.
+      if (renamed || req.body?.try_again === true) db.prepare('UPDATE contacts SET bounced_at = NULL, bounce_reason = NULL WHERE id = ?').run(id);
       if (Array.isArray(req.body?.list_ids)) setLists(id, ids(req.body.list_ids));
       if (req.body?.brands && typeof req.body.brands === 'object') setSubscriptions(db, id, req.body.brands);
       return renamed ? restoreOptOut(db, id, c.email) : null;

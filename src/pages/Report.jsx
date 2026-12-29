@@ -105,7 +105,7 @@ export default function Report({ message: m, reload }) {
       <PageHeader title={m.subject} back={<Link to="/messages" className="back" aria-label="All messages"><ChevronLeft size={20} /></Link>}>
         {m.status === 'paused' && <button type="button" className="button button-primary" onClick={() => act('resume', 'Sending again.')}><Play size={17} aria-hidden="true" />Resume</button>}
         {['sending', 'paused'].includes(m.status) && <button type="button" className="button" onClick={stop}><Square size={16} aria-hidden="true" />Stop sending</button>}
-        {(finished || m.status === 'paused') && m.failed > 0 && (
+        {(finished || m.status === 'paused') && m.retryable > 0 && (
           <button type="button" className="button" onClick={() => act('retry', 'Sending the failed ones again.')}><RotateCcw size={17} aria-hidden="true" />Send failed again</button>
         )}
         <button type="button" className="button" onClick={duplicate}><Copy size={17} aria-hidden="true" />Duplicate</button>

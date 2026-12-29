@@ -14,6 +14,7 @@ const hasUnsubscribed = (c) => c.status === 'unsubscribed' || Object.values(c.br
 // The brands a contact gets newsletters from, as chips.
 export function BrandChips({ contact, brands }) {
   if (contact.status === 'unsubscribed') return <Badge status="unsubscribed" />;
+  if (contact.bounced_at) return <Badge status="bounced" />;
   if (!brands.length) return <Badge status="subscribed" />;
   const on = brands.filter((b) => contact.brands[b.id] === 'subscribed');
   if (!on.length) return <span className="muted">No brands</span>;
@@ -69,6 +70,16 @@ function ContactDialog({ contact, lists, brands, onClose, onSaved, onDelete }) {
             <input value={form.last_name} onChange={(e) => set({ last_name: e.target.value })} autoComplete="off" />
           </label>
         </div>
+        {contact?.bounced_at && (
+          <div className="note note-warn">
+            <p><strong>Set aside on {formatDate(contact.bounced_at)}.</strong> The mail server said this address doesn’t exist, so nothing is sent to it. It answered: {contact.bounce_reason}</p>
+            <p>Correct the address above, or:</p>
+            <label className="check">
+              <input type="checkbox" checked={Boolean(form.try_again)} onChange={(e) => set({ try_again: e.target.checked })} />
+              Send to this address again
+            </label>
+          </div>
+        )}
         {lists.length > 0 && (
           <fieldset className="field">
             <legend className="field-label">Lists</legend>
@@ -185,8 +196,8 @@ export default function Contacts() {
     if (!contacts) return [];
     const q = query.trim().toLowerCase();
     return contacts.filter((c) => (!listId || c.list_ids.includes(listId))
-      && (!status || c.status === status)
-      && (!brandFilter || (c.status === 'subscribed' && c.brands[brandFilter] === 'subscribed'))
+      && (!status || (status === 'bounced' ? Boolean(c.bounced_at) : c.status === status && !(status === 'subscribed' && c.bounced_at)))
+      && (!brandFilter || (c.status === 'subscribed' && !c.bounced_at && c.brands[brandFilter] === 'subscribed'))
       && (!q || c.email.includes(q) || nameOf(c).toLowerCase().includes(q)));
   }, [contacts, listId, status, brandFilter, query]);
   const pageRows = shown.slice(page * PAGE, page * PAGE + PAGE);
@@ -306,6 +317,7 @@ export default function Contacts() {
                 {brands.map((b) => <option key={b.id} value={`brand:${b.id}`}>{b.name} subscribers</option>)}
                 <option value="subscribed">{brands.length ? 'Not unsubscribed from everything' : 'Subscribed'}</option>
                 <option value="unsubscribed">{brands.length ? 'Unsubscribed from everything' : 'Unsubscribed'}</option>
+                <option value="bounced">Bounced</option>
               </select>
               <span className="muted table-count">{list ? `${list.name}: ` : ''}{plural(shown.length, 'contact')}</span>
             </div>

@@ -13,7 +13,7 @@ import { guessColumns, mapRows, parseCsv } from '../shared/csv.js';
 
 const quiet = { error() {} };
 
-async function startSmtp({ user = 'mailer', pass = 'right-password' } = {}) {
+async function startSmtp({ user = 'mailer', pass = 'right-password', refuse = {} } = {}) {
   const received = [];
   const server = new SMTPServer({
     allowInsecureAuth: true,
@@ -22,6 +22,12 @@ async function startSmtp({ user = 'mailer', pass = 'right-password' } = {}) {
     onAuth(auth, session, done) {
       if (auth.username === user && auth.password === pass) done(null, { user });
       else done(new Error('Invalid username or password'));
+    },
+    // refuse: { address: [code, reply] } for addresses the server turns down.
+    onRcptTo({ address }, session, done) {
+      if (!refuse[address]) return done();
+      const [responseCode, message] = refuse[address];
+      return done(Object.assign(new Error(message), { responseCode }));
     },
     onData(stream, session, done) {
       let raw = '';
@@ -750,6 +756,58 @@ test('coming back for one brand after stopping all emails brings back only that 
     await post(`/u/${cy.token}?b=${a}`);
     await post(`/u/${cy.token}/resubscribe?b=${a}`);
     assert.deepEqual(await state(cy), both);
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});
+
+test('an address the mail server says doesn’t exist is set aside; other refusals are not', async () => {
+  const refuse = {
+    'gone@example.com': [550, '5.1.1 The email account that you tried to reach does not exist'],
+    'full@example.com': [552, '5.2.2 Mailbox full'],
+    'blocked@example.com': [550, '5.7.1 Message refused as spam, user not found on allow list'],
+  };
+  const smtp = await startSmtp({ refuse });
+  const o = await startOpios();
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@acme.test' });
+    await o.call('PUT', '/api/settings/general', { ratePerMinute: 600 });
+    for (const email of ['ann@example.com', ...Object.keys(refuse)]) await o.call('POST', '/api/contacts', { email });
+    const send = async () => {
+      const draft = (await o.call('POST', '/api/campaigns')).body;
+      await o.call('PUT', `/api/campaigns/${draft.id}`, { subject: 'Hi', body_html: '<p>Hello</p>' });
+      await o.call('POST', `/api/campaigns/${draft.id}/send`);
+      return o.waitUntilSent(draft.id);
+    };
+    const gone = async () => (await o.call('GET', '/api/contacts')).body.contacts.find((c) => c.email === 'gone@example.com');
+
+    const first = await send();
+    assert.deepEqual({ status: first.status, sent: first.sent, failed: first.failed, retryable: first.retryable }, { status: 'sent', sent: 1, failed: 3, retryable: 2 });
+    assert.match(first.recipients.find((r) => r.email === 'gone@example.com').error, /set aside.*does not exist/);
+    assert.ok((await gone()).bounced_at);
+    assert.equal((await gone()).status, 'subscribed');
+    const { body: overview } = await o.call('GET', '/api/overview');
+    assert.equal(overview.contacts.subscribed, 3);
+
+    const second = await send();
+    assert.equal(second.total, 3, 'the set-aside address is left out of the next message');
+
+    // Sending the failed ones again leaves it out too.
+    await o.call('POST', `/api/campaigns/${first.id}/retry`);
+    const retried = await o.waitUntilSent(first.id);
+    assert.equal(retried.failed, 3);
+    assert.equal(retried.retryable, 2);
+
+    // Asking to try the address again brings it back; so does correcting it.
+    const contact = await gone();
+    await o.call('PUT', `/api/contacts/${contact.id}`, { email: contact.email, try_again: true });
+    assert.equal((await gone()).bounced_at, null);
+    assert.equal((await send()).total, 4);
+    assert.ok((await gone()).bounced_at);
+    const fixed = await o.call('PUT', `/api/contacts/${contact.id}`, { email: 'found@example.com' });
+    assert.equal(fixed.body.bounced_at, null);
   } finally {
     await o.close();
     await smtp.close();
