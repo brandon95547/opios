@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { isEmail, normalizeEmail } from '../shared/email.js';
-import { toCsv } from '../shared/csv.js';
+import { splitNames, toCsv } from '../shared/csv.js';
 import { now, transaction } from './db.js';
 import { fail, idParam, ids, text } from './http.js';
 
@@ -25,6 +25,20 @@ export function setSubscriptions(db, contactId, subs) {
   for (const [brandId, status] of Object.entries(subs || {})) {
     if (status === 'subscribed' || status === 'unsubscribed') upsert.run(contactId, status, now(), Number(brandId));
   }
+}
+
+// What an imported row says its person chose: whether they left altogether and when, the brands
+// they left, and the only brands they get (null when the file doesn't say).
+function rowChoices(row, brandIdByName) {
+  const brandIds = (cell) => splitNames(cell).map((name) => brandIdByName.get(name.toLowerCase())).filter(Boolean);
+  const unsubscribed = text(row.status, 40).toLowerCase() === 'unsubscribed';
+  const date = new Date(text(row.unsubscribed_at, 40) || NaN);
+  return {
+    unsubscribed,
+    unsubscribedAt: Number.isNaN(date.getTime()) ? now() : date.toISOString(),
+    left: brandIds(row.unsubscribed_from),
+    only: typeof row.subscribed_to === 'string' ? brandIds(row.subscribed_to) : unsubscribed ? [] : null,
+  };
 }
 
 export function contactsRouter({ db }) {
@@ -143,13 +157,15 @@ export function contactsRouter({ db }) {
     res.json({ changed: Number(changed) });
   });
 
-  // An import never resubscribes someone who unsubscribed: they keep their choice.
+  // An import never resubscribes someone who unsubscribed, here or in the file: they keep their
+  // choice. A file that says which brands each person gets subscribes them to no others.
   router.post('/contacts/import', (req, res) => {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : fail(400, 'There are no rows to import.');
     if (rows.length > 100_000) fail(413, 'Import up to 100,000 contacts at a time.');
     const updateNames = Boolean(req.body?.update_existing);
     const result = { added: 0, updated: 0, unchanged: 0, invalid: 0, duplicates: 0, keptUnsubscribed: 0, invalidExamples: [], listId: null };
     const brandIds = ids(req.body?.brand_ids).filter((b) => db.prepare('SELECT 1 FROM brands WHERE id = ?').get(b));
+    const brandIdByName = new Map(db.prepare('SELECT id, name FROM brands').all().map((b) => [b.name.toLowerCase(), b.id]));
     // A brand someone unsubscribed from stays unsubscribed (INSERT OR IGNORE keeps their row).
     const subscribe = db.prepare("INSERT OR IGNORE INTO subscriptions (contact_id, brand_id, status, updated_at) VALUES (?, ?, 'subscribed', ?)");
     const brandStatus = db.prepare('SELECT status FROM subscriptions WHERE contact_id = ? AND brand_id = ?');
@@ -161,6 +177,8 @@ export function contactsRouter({ db }) {
       const find = db.prepare('SELECT id, first_name, last_name, status FROM contacts WHERE email = ?');
       const insert = db.prepare(`INSERT INTO contacts (email, first_name, last_name, token, source, created_at, updated_at) VALUES (?, ?, ?, ?, 'import', ?, ?)`);
       const rename = db.prepare('UPDATE contacts SET first_name = ?, last_name = ?, updated_at = ? WHERE id = ?');
+      const unsubscribe = db.prepare(`UPDATE contacts SET status = 'unsubscribed', unsubscribed_at = ?, updated_at = ?
+        WHERE id = ? AND status = 'subscribed'`);
       const join = db.prepare('INSERT OR IGNORE INTO contact_lists (contact_id, list_id) VALUES (?, ?)');
       const seen = new Set();
       rows.forEach((row, i) => {
@@ -178,7 +196,6 @@ export function contactsRouter({ db }) {
         let id;
         if (existing) {
           id = existing.id;
-          if (existing.status === 'unsubscribed' || brandIds.some((b) => brandStatus.get(id, b)?.status === 'unsubscribed')) result.keptUnsubscribed += 1;
           if (updateNames && (first || last) && (first !== existing.first_name || last !== existing.last_name)) {
             rename.run(first || existing.first_name, last || existing.last_name, now(), id);
             result.updated += 1;
@@ -188,7 +205,12 @@ export function contactsRouter({ db }) {
           result.added += 1;
         }
         if (listId) join.run(id, listId);
-        for (const b of brandIds) subscribe.run(id, b, now());
+        const choices = rowChoices(row, brandIdByName);
+        if (existing?.status === 'unsubscribed' || choices.unsubscribed || choices.left.length
+          || brandIds.some((b) => brandStatus.get(id, b)?.status === 'unsubscribed')) result.keptUnsubscribed += 1;
+        if (choices.unsubscribed) unsubscribe.run(choices.unsubscribedAt, now(), id);
+        setSubscriptions(db, id, Object.fromEntries(choices.left.map((b) => [b, 'unsubscribed'])));
+        for (const b of brandIds) if (!choices.only || choices.only.includes(b)) subscribe.run(id, b, now());
       });
     });
     res.json(result);
@@ -200,13 +222,14 @@ export function contactsRouter({ db }) {
     const rows = db.prepare(`
       SELECT c.email, c.first_name, c.last_name, c.status, c.created_at, c.unsubscribed_at,
         (SELECT group_concat(l.name, '; ') FROM contact_lists cl JOIN lists l ON l.id = cl.list_id WHERE cl.contact_id = c.id) AS lists,
-        (SELECT group_concat(b.name, '; ') FROM subscriptions s JOIN brands b ON b.id = s.brand_id WHERE s.contact_id = c.id AND s.status = 'subscribed') AS brands
+        (SELECT group_concat(b.name, '; ') FROM subscriptions s JOIN brands b ON b.id = s.brand_id WHERE s.contact_id = c.id AND s.status = 'subscribed') AS brands,
+        (SELECT group_concat(b.name, '; ') FROM subscriptions s JOIN brands b ON b.id = s.brand_id WHERE s.contact_id = c.id AND s.status = 'unsubscribed') AS left_brands
       FROM contacts c
       WHERE (? = 0 OR c.id IN (SELECT contact_id FROM contact_lists WHERE list_id = ?)) AND (? = '' OR c.status = ?)
       ORDER BY c.email`).all(listId, listId, status, status);
     const csv = toCsv([
-      ['email', 'first_name', 'last_name', 'status', 'subscribed_to', 'lists', 'added', 'unsubscribed'],
-      ...rows.map((r) => [r.email, r.first_name, r.last_name, r.status, r.brands || '', r.lists || '', r.created_at.slice(0, 10), (r.unsubscribed_at || '').slice(0, 10)]),
+      ['email', 'first_name', 'last_name', 'status', 'subscribed_to', 'lists', 'added', 'unsubscribed', 'unsubscribed_from'],
+      ...rows.map((r) => [r.email, r.first_name, r.last_name, r.status, r.brands || '', r.lists || '', r.created_at.slice(0, 10), (r.unsubscribed_at || '').slice(0, 10), r.left_brands || '']),
     ]);
     res.set('Content-Type', 'text/csv; charset=utf-8');
     res.attachment(`opios-contacts-${new Date().toISOString().slice(0, 10)}.csv`);

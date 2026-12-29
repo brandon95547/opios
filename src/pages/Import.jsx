@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, FileSpreadsheet, Upload } from 'lucide-react';
 import { api } from '../api.js';
-import { guessColumns, mapRows, parseCsv } from '../../shared/csv.js';
+import { guessColumns, mapRows, parseCsv, splitNames } from '../../shared/csv.js';
 import { isEmail, normalizeEmail } from '../../shared/email.js';
 import { ErrorNote, Loading, PageHeader, number, plural, useLoad } from '../ui.jsx';
 
@@ -13,6 +13,11 @@ const FIELDS = [
   { key: 'first_name', label: 'First name' },
   { key: 'last_name', label: 'Last name' },
   { key: 'name', label: 'Full name', hint: 'Used when there are no first and last name columns: split at the first space.' },
+  { key: 'status', label: 'Status', hint: 'People marked “unsubscribed” stay unsubscribed.' },
+  // Only offered when the file is an Opios export.
+  { key: 'subscribed_to', label: 'Brands they get', exported: true },
+  { key: 'unsubscribed_from', label: 'Brands they left', exported: true },
+  { key: 'unsubscribed_at', label: 'Date they unsubscribed', exported: true },
 ];
 
 function Choose({ onRows }) {
@@ -91,6 +96,13 @@ export default function Import() {
     return { valid, invalid, dupes };
   }, [mapped]);
 
+  // Brands the file names that aren't here: what people chose for them has nowhere to go.
+  const missingBrands = useMemo(() => {
+    const here = new Set((brands.data || []).map((b) => b.name.toLowerCase()));
+    const named = new Set(mapped.flatMap((r) => [...splitNames(r.subscribed_to), ...splitNames(r.unsubscribed_from)]));
+    return [...named].filter((name) => !here.has(name.toLowerCase()));
+  }, [mapped, brands.data]);
+
   const columnName = (i) => {
     const sample = file.rows[columns.hasHeader ? 1 : 0]?.[i];
     const head = columns.hasHeader ? header[i]?.trim() : '';
@@ -98,8 +110,9 @@ export default function Import() {
   };
 
   function start(rows, name) {
-    setFile({ rows, name });
-    setColumns(guessColumns(rows));
+    const guess = guessColumns(rows);
+    setFile({ rows, name, guess });
+    setColumns(guess);
     setResult(null);
     setError(null);
   }
@@ -165,7 +178,7 @@ export default function Import() {
               The first row holds column names, not a contact
             </label>
             <div className="map-grid">
-              {FIELDS.map((f) => (
+              {FIELDS.filter((f) => !f.exported || file.guess[f.key] >= 0).map((f) => (
                 <label key={f.key} className="field">
                   <span className="field-label">{f.label}{f.required && <span className="muted"> (needed)</span>}</span>
                   <select value={columns[f.key]} onChange={(e) => setColumns({ ...columns, [f.key]: Number(e.target.value) })}>
@@ -176,6 +189,9 @@ export default function Import() {
                 </label>
               ))}
             </div>
+            {brands.data && missingBrands.length > 0 && (
+              <p className="field-hint">This file has {missingBrands.length === 1 ? 'a brand' : 'brands'} you haven’t added: {missingBrands.join(', ')}. To keep who gets {missingBrands.length === 1 ? 'it' : 'them'} and who left, add {missingBrands.length === 1 ? 'it' : 'them'} in Settings with the same name first.</p>
+            )}
           </section>
 
           <section className="card card-flush">
@@ -192,9 +208,9 @@ export default function Import() {
               <tbody>
                 {mapped.slice(0, 6).map((r, i) => (
                   <tr key={i}>
-                    <td className="break">{r.email || <span className="muted">(empty)</span>}{r.email && !isEmail(r.email) && <span className="table-sub text-red">Not a valid email address</span>}</td>
-                    <td>{r.first_name}</td>
-                    <td>{r.last_name}</td>
+                    <td className="break">{r.email || <span className="muted">(empty)</span>}{r.email && !isEmail(r.email) && <span className="table-sub text-red">Not a valid email address</span>}{r.status?.toLowerCase() === 'unsubscribed' && <span className="table-sub muted nowrap">Unsubscribed</span>}</td>
+                    <td className="break">{r.first_name}</td>
+                    <td className="break">{r.last_name}</td>
                   </tr>
                 ))}
               </tbody>
@@ -214,7 +230,7 @@ export default function Import() {
                     </label>
                   ))}
                 </div>
-                <span className="field-hint">Someone who unsubscribed from a brand stays unsubscribed from it.</span>
+                <span className="field-hint">Someone who unsubscribed from a brand stays unsubscribed from it.{columns.subscribed_to >= 0 && ' This file says which brands each person gets, so they’re only subscribed to those.'}</span>
               </fieldset>
             )}
             <label className="field">

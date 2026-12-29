@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { SMTPServer } from 'smtp-server';
 import sharp from 'sharp';
 import { createApp } from '../server/app.js';
+import { guessColumns, mapRows, parseCsv } from '../shared/csv.js';
 
 const quiet = { error() {} };
 
@@ -192,6 +193,68 @@ test('contacts: added by hand, imported from rows, exported; an import keeps uns
     assert.equal(bulk.body.changed, 1);
   } finally {
     await o.close();
+  }
+});
+
+test('an export imported into another Opios keeps who unsubscribed, overall and from each brand', async () => {
+  const from = await startOpios();
+  const into = await startOpios();
+  try {
+    const brandIds = {};
+    for (const o of [into, from]) {
+      await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+      // Added in another order in each, so the ids differ and only the names match.
+      for (const name of o === into ? ['Shop', 'News'] : ['News', 'Shop']) {
+        const made = await o.call('POST', '/api/brands', { name });
+        assert.equal(made.status, 201);
+        if (o === from) brandIds[name] = made.body.id;
+      }
+    }
+    const { News, Shop } = brandIds;
+    const add = async (email, brands, status = 'subscribed') => {
+      const { body } = await from.call('POST', '/api/contacts', { email });
+      await from.call('PUT', `/api/contacts/${body.id}`, { ...body, status, brands });
+    };
+    await add('all@x.com', { [News]: 'subscribed', [Shop]: 'subscribed' });
+    await add('gone@x.com', { [News]: 'subscribed' }, 'unsubscribed');
+    await add('left-shop@x.com', { [News]: 'subscribed', [Shop]: 'unsubscribed' });
+    await add('news-only@x.com', { [News]: 'subscribed' });
+
+    const rows = parseCsv((await from.call('GET', '/api/contacts/export.csv')).body);
+    const mapped = mapRows(rows, guessColumns(rows));
+    const allBrands = (await into.call('GET', '/api/brands')).body;
+    const importRows = (list) => into.call('POST', '/api/contacts/import', { rows: list, brand_ids: allBrands.map((b) => b.id) });
+    const state = async () => Object.fromEntries((await into.call('GET', '/api/contacts')).body.contacts.map((c) => [c.email, {
+      status: c.status, ...Object.fromEntries(allBrands.filter((b) => c.brands[b.id]).map((b) => [b.name, c.brands[b.id]])),
+    }]));
+
+    const expected = {
+      'all@x.com': { status: 'subscribed', News: 'subscribed', Shop: 'subscribed' },
+      'gone@x.com': { status: 'unsubscribed', News: 'subscribed' },
+      'left-shop@x.com': { status: 'subscribed', News: 'subscribed', Shop: 'unsubscribed' },
+      'news-only@x.com': { status: 'subscribed', News: 'subscribed' },
+    };
+    const first = await importRows(mapped);
+    assert.equal(first.body.added, 4);
+    assert.equal(first.body.keptUnsubscribed, 2);
+    assert.deepEqual(await state(), expected);
+
+    // The date comes along, and a second import changes nothing.
+    await importRows([{ email: 'dated@x.com', status: 'Unsubscribed', unsubscribed_at: '2025-03-04' }]);
+    const dated = (await into.call('GET', '/api/contacts')).body.contacts.find((c) => c.email === 'dated@x.com');
+    assert.equal(dated.unsubscribed_at.slice(0, 10), '2025-03-04');
+    assert.deepEqual(dated.brands, {});
+    await importRows(mapped);
+    assert.deepEqual(await state(), { ...expected, 'dated@x.com': { status: 'unsubscribed' } });
+
+    // Someone subscribed here whom the file marks as unsubscribed is unsubscribed; never the reverse.
+    await importRows([{ email: 'all@x.com', status: 'unsubscribed' }, { email: 'gone@x.com', status: 'subscribed' }]);
+    const after = await state();
+    assert.equal(after['all@x.com'].status, 'unsubscribed');
+    assert.equal(after['gone@x.com'].status, 'unsubscribed');
+  } finally {
+    await from.close();
+    await into.close();
   }
 });
 

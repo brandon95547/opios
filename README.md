@@ -95,7 +95,7 @@ Settings go in a `.env` file. See `.env.example` for:
 
 **Keep copies of your data.** Contacts and messages are kept only in the data folder where Opios runs, never in this repository. **Settings › Your data** downloads them:
 
-- **Export contacts**: a CSV of every contact. Import CSV takes it back.
+- **Export contacts**: a CSV of every contact. Import CSV takes it back, and people who unsubscribed, from everything or from one brand, stay unsubscribed. Add your brands with the same names first.
 - **Download database**: the whole database as one SQLite file. Sign-in sessions are left out, and the saved email password stays encrypted. Uploaded pictures are files in `data/media`, beside it.
 
 To restore a downloaded database, stop Opios and put the file in the data folder as `opios.sqlite3`, replacing the one there. Then start Opios and enter the email password again in Settings.

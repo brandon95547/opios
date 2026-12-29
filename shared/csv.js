@@ -57,6 +57,11 @@ const HEADER_NAMES = {
   first_name: ['first name', 'firstname', 'first', 'given name', 'fname', 'forename'],
   last_name: ['last name', 'lastname', 'last', 'surname', 'family name', 'lname'],
   name: ['name', 'full name', 'fullname', 'display name', 'contact name'],
+  status: ['status', 'subscription status'],
+  // The rest are the columns of an Opios export.
+  subscribed_to: ['subscribed to'],
+  unsubscribed_from: ['unsubscribed from'],
+  unsubscribed_at: ['unsubscribed'],
 };
 
 const normalizeHeader = (s) => s.trim().toLowerCase().replace(/[_\s]+/g, ' ');
@@ -65,7 +70,7 @@ const looksLikeEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 export function guessColumns(rows) {
   const first = rows[0] || [];
   const hasHeader = !first.some(looksLikeEmail);
-  const map = { email: -1, first_name: -1, last_name: -1, name: -1 };
+  const map = Object.fromEntries(Object.keys(HEADER_NAMES).map((key) => [key, -1]));
   if (hasHeader) {
     first.forEach((cell, i) => {
       const h = normalizeHeader(cell);
@@ -93,14 +98,22 @@ export function splitName(full) {
   return { first_name: parts[0], last_name: parts.slice(1).join(' ') };
 }
 
-// The rows to import, from the parsed file and the chosen columns.
+// Several names in one cell (brands, lists), as the export writes them.
+export const splitNames = (cell) => String(cell ?? '').split(';').map((s) => s.trim()).filter(Boolean);
+
+const CHOICE_COLUMNS = ['status', 'subscribed_to', 'unsubscribed_from', 'unsubscribed_at'];
+
+// The rows to import, from the parsed file and the chosen columns. What someone chose (their
+// status and brands) is on a row only when the file has a column for it. The apostrophe toCsv
+// puts before a formula character is taken off again.
 export function mapRows(rows, columns) {
   const body = columns.hasHeader ? rows.slice(1) : rows;
-  const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
+  const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim().replace(/^'(?=[=+\-@])/, '') : '');
+  const choices = CHOICE_COLUMNS.filter((key) => columns[key] >= 0);
   return body.map((r) => {
     let first = cell(r, columns.first_name);
     let last = cell(r, columns.last_name);
     if (!first && !last && columns.name >= 0) ({ first_name: first, last_name: last } = splitName(cell(r, columns.name)));
-    return { email: cell(r, columns.email), first_name: first, last_name: last };
+    return { email: cell(r, columns.email), first_name: first, last_name: last, ...Object.fromEntries(choices.map((key) => [key, cell(r, columns[key])])) };
   });
 }

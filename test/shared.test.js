@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guessColumns, mapRows, parseCsv, toCsv } from '../shared/csv.js';
+import { guessColumns, mapRows, parseCsv, splitNames, toCsv } from '../shared/csv.js';
 import { isEmail } from '../shared/email.js';
 import { fillTags, htmlToText, renderEmail, renderSubject } from '../shared/render.js';
 
@@ -25,6 +25,14 @@ test('CSV: columns are found by their names, or by their cells when there are no
   const bare = guessColumns([['Ann', 'ann@x.com'], ['Bo', 'bo@x.com']]);
   assert.equal(bare.hasHeader, false);
   assert.equal(bare.email, 1);
+});
+
+test('CSV: an export’s status and brand columns are read; other files get no such fields', () => {
+  const rows = parseCsv(toCsv([['email', 'status', 'subscribed_to', 'unsubscribed', 'unsubscribed_from'], ['+a@x.com', 'unsubscribed', 'News; Shop', '2026-01-02', '-Deals']]));
+  assert.deepEqual(mapRows(rows, guessColumns(rows)), [{
+    email: '+a@x.com', first_name: '', last_name: '', status: 'unsubscribed', subscribed_to: 'News; Shop', unsubscribed_from: '-Deals', unsubscribed_at: '2026-01-02',
+  }]);
+  assert.deepEqual(splitNames('News; Shop;'), ['News', 'Shop']);
 });
 
 test('CSV export keeps formulas from running in spreadsheets', () => {
