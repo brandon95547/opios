@@ -11,6 +11,7 @@ import express from 'express';
 import { isEmail, normalizeEmail } from '../shared/email.js';
 import { newToken, subscribeToBrand } from './contacts.js';
 import { now, transaction } from './db.js';
+import { restoreOptOut } from './optouts.js';
 import { createTransport } from './mailer.js';
 import { esc, page } from './page.js';
 import { publicBase } from './settings.js';
@@ -111,10 +112,12 @@ export function joinRouter({ db, settings, key, log = console }) {
     if (!link) return badLink(res);
     transaction(db, () => {
       // Pressing Confirm is a fresh yes to this brand, so it also undoes an earlier unsubscribe from it.
+      // Other brands they left stay left, also if their contact had been deleted.
       db.prepare(`INSERT INTO contacts (email, token, source, created_at, updated_at) VALUES (?, ?, 'signup', ?, ?)
         ON CONFLICT (email) DO NOTHING`)
         .run(link.email, newToken(), now(), now());
       const { id } = db.prepare('SELECT id FROM contacts WHERE email = ?').get(link.email);
+      restoreOptOut(db, id, link.email);
       subscribeToBrand(db, id, link.brand.id);
     });
     return say(res, 200, 'You’re subscribed', `${link.email} will get ${link.brand.heading || link.brand.name}.`);

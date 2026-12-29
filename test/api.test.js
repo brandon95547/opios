@@ -258,6 +258,79 @@ test('an export imported into another Opios keeps who unsubscribed, overall and 
   }
 });
 
+test('a deleted contact who unsubscribed stays unsubscribed when their address comes back', async () => {
+  const smtp = await startSmtp();
+  const o = await startOpios();
+  const post = (url, fields = {}) => fetch(o.base + url, { method: 'POST', body: new URLSearchParams(fields) });
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@example.com' });
+    await o.call('PUT', '/api/settings/general', { publicUrl: 'https://news.example.com', ratePerMinute: 20 });
+    const a = (await o.call('POST', '/api/brands', { name: 'Phansora' })).body.id;
+    const b = (await o.call('POST', '/api/brands', { name: 'Skylanex' })).body.id;
+    const both = { [a]: 'subscribed', [b]: 'subscribed' };
+    const add = async (email, change = {}) => {
+      const { body } = await o.call('POST', '/api/contacts', { email, brand_ids: [a, b] });
+      return (await o.call('PUT', `/api/contacts/${body.id}`, { ...body, brands: both, ...change })).body;
+    };
+    const find = async (email) => (await o.call('GET', '/api/contacts')).body.contacts.find((c) => c.email === email);
+    const state = async (email) => { const c = await find(email); return { status: c.status, a: c.brands[a], b: c.brands[b] }; };
+    const importAll = (...emails) => o.call('POST', '/api/contacts/import', { rows: emails.map((email) => ({ email })), brand_ids: [a, b] });
+    const records = () => o.opios.db.prepare('SELECT email FROM opt_outs ORDER BY email').all().map((r) => r.email);
+
+    const gone = await add('gone@x.com', { status: 'unsubscribed' });
+    const left = await add('left@x.com', { brands: { [a]: 'subscribed', [b]: 'unsubscribed' } });
+    const fine = await add('fine@x.com');
+    o.opios.db.prepare("UPDATE contacts SET unsubscribed_at = '2025-03-04T00:00:00.000Z' WHERE id = ?").run(gone.id);
+
+    // Deleted one at a time and together. Only those who unsubscribed are remembered.
+    await o.call('DELETE', `/api/contacts/${gone.id}`);
+    assert.equal((await o.call('POST', '/api/contacts/bulk', { action: 'delete', ids: [left.id, fine.id] })).body.changed, 2);
+    assert.equal((await o.call('GET', '/api/contacts')).body.contacts.length, 0);
+    assert.deepEqual(records(), ['gone@x.com', 'left@x.com']);
+
+    // Imported again: they keep their choice, and the contact holds it from then on.
+    const again = await importAll('GONE@x.com', 'left@x.com', 'fine@x.com');
+    assert.equal(again.body.added, 3);
+    assert.equal(again.body.keptUnsubscribed, 2);
+    assert.deepEqual(await state('gone@x.com'), { status: 'unsubscribed', a: 'unsubscribed', b: 'unsubscribed' });
+    assert.equal((await find('gone@x.com')).unsubscribed_at, '2025-03-04T00:00:00.000Z');
+    assert.deepEqual(await state('left@x.com'), { status: 'subscribed', a: 'subscribed', b: 'unsubscribed' });
+    assert.deepEqual(await state('fine@x.com'), { status: 'subscribed', a: 'subscribed', b: 'subscribed' });
+    assert.deepEqual(records(), []);
+
+    // Added by hand: the same, and the reply says so.
+    await o.call('DELETE', `/api/contacts/${(await find('left@x.com')).id}`);
+    const byHand = await o.call('POST', '/api/contacts', { email: 'left@x.com', brand_ids: [a, b] });
+    assert.equal(byHand.body.kept_unsubscribed, true);
+    assert.deepEqual(await state('left@x.com'), { status: 'subscribed', a: 'subscribed', b: 'unsubscribed' });
+    assert.equal((await o.call('POST', '/api/contacts', { email: 'new@x.com' })).body.kept_unsubscribed, false);
+
+    // Allowed again before being deleted: nothing to remember.
+    const back = await find('left@x.com');
+    await o.call('PUT', `/api/contacts/${back.id}`, { ...back, brands: both });
+    await o.call('DELETE', `/api/contacts/${back.id}`);
+    assert.deepEqual(records(), []);
+
+    // Signing up on a brand's website is a fresh yes to that brand alone.
+    await o.call('DELETE', `/api/contacts/${(await find('gone@x.com')).id}`);
+    await post('/join', { brand: 'Phansora', email: 'gone@x.com' });
+    const t = smtp.received.at(-1).text.replace(/\r\n/g, '\n').match(/join\/confirm\?t=([\w-]+\.[\w-]+)/)[1];
+    assert.equal((await post(`/join/confirm?t=${t}`)).status, 200);
+    assert.deepEqual(await state('gone@x.com'), { status: 'subscribed', a: 'subscribed', b: 'unsubscribed' });
+
+    // An unsubscribed contact given another address: the old address is remembered too.
+    const old = await add('old@x.com', { status: 'unsubscribed' });
+    await o.call('PUT', `/api/contacts/${old.id}`, { ...old, email: 'moved@x.com' });
+    await importAll('old@x.com');
+    assert.equal((await find('old@x.com')).status, 'unsubscribed');
+    assert.equal((await find('moved@x.com')).status, 'unsubscribed');
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});
+
 test('the whole database downloads as a SQLite copy, without sign-in sessions', async () => {
   const o = await startOpios();
   try {

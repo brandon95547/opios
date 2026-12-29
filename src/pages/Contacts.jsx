@@ -9,6 +9,8 @@ import { Badge, Dialog, Empty, ErrorNote, Loading, PageHeader, formatDate, numbe
 const PAGE = 50;
 const nameOf = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ');
 
+const hasUnsubscribed = (c) => c.status === 'unsubscribed' || Object.values(c.brands).includes('unsubscribed');
+
 // The brands a contact gets newsletters from, as chips.
 export function BrandChips({ contact, brands }) {
   if (contact.status === 'unsubscribed') return <Badge status="unsubscribed" />;
@@ -195,7 +197,7 @@ export default function Contacts() {
   async function bulk(action, extra = {}) {
     const ids = [...selected];
     if (action === 'delete') {
-      const yes = await confirm({ title: `Delete ${plural(ids.length, 'contact')}?`, message: 'They’re removed from Opios and from every list. Sending reports keep their addresses.', confirm: 'Delete', danger: true });
+      const yes = await confirm({ title: `Delete ${plural(ids.length, 'contact')}?`, message: 'They’re removed from Opios and from every list. Sending reports keep their addresses. Opios remembers who unsubscribed, so importing or adding them again won’t resubscribe them.', confirm: 'Delete', danger: true });
       if (!yes) return;
     }
     try {
@@ -208,7 +210,7 @@ export default function Contacts() {
   }
 
   async function deleteOne(contact) {
-    const yes = await confirm({ title: 'Delete this contact?', message: `${contact.email} is removed from Opios and from every list.`, confirm: 'Delete', danger: true });
+    const yes = await confirm({ title: 'Delete this contact?', message: `${contact.email} is removed from Opios and from every list.${hasUnsubscribed(contact) ? ' Opios remembers that they unsubscribed, so importing or adding them again won’t resubscribe them.' : ''}`, confirm: 'Delete', danger: true });
     if (!yes) return;
     try {
       await api.del(`/api/contacts/${contact.id}`);
@@ -378,7 +380,7 @@ export default function Contacts() {
           onDelete={deleteOne}
           onSaved={(saved, editing) => {
             setDialog(null);
-            toast(editing ? 'Contact saved.' : `${saved.email} added.`);
+            toast(`${editing ? 'Contact saved.' : `${saved.email} added.`}${saved.kept_unsubscribed ? ' They had unsubscribed before, and stay unsubscribed.' : ''}`);
             data.reload();
           }}
         />

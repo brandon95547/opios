@@ -7,6 +7,7 @@ import { isEmail, normalizeEmail } from '../shared/email.js';
 import { splitNames, toCsv } from '../shared/csv.js';
 import { now, transaction } from './db.js';
 import { fail, idParam, ids, text } from './http.js';
+import { keepOptOuts, restoreOptOut } from './optouts.js';
 
 export const newToken = () => crypto.randomBytes(18).toString('base64url');
 
@@ -67,6 +68,12 @@ export function contactsRouter({ db }) {
       .run(contactId, JSON.stringify(listIds));
   };
 
+  // Deletes contacts (a JSON array of ids), remembering who had unsubscribed.
+  const deleteContacts = (contactIds) => {
+    keepOptOuts(db, contactIds);
+    return db.prepare('DELETE FROM contacts WHERE id IN (SELECT value FROM json_each(?))').run(contactIds).changes;
+  };
+
   const listName = (value) => {
     const name = text(value, 80).replace(/[\r\n]+/g, ' ');
     if (!name) fail(400, 'Give the list a name.');
@@ -98,34 +105,39 @@ export function contactsRouter({ db }) {
   router.post('/contacts', (req, res) => {
     const c = cleanContact(req.body);
     if (db.prepare('SELECT 1 FROM contacts WHERE email = ?').get(c.email)) fail(409, `${c.email} is already in your contacts.`);
-    const id = transaction(db, () => {
+    const { id, kept } = transaction(db, () => {
       const { lastInsertRowid } = db.prepare(`INSERT INTO contacts (email, first_name, last_name, token, source, created_at, updated_at)
         VALUES (?, ?, ?, ?, 'manual', ?, ?)`).run(c.email, c.first_name, c.last_name, newToken(), now(), now());
       setLists(Number(lastInsertRowid), ids(req.body?.list_ids));
       setSubscriptions(db, Number(lastInsertRowid), Object.fromEntries(ids(req.body?.brand_ids).map((b) => [b, 'subscribed'])));
-      return Number(lastInsertRowid);
+      return { id: Number(lastInsertRowid), kept: restoreOptOut(db, Number(lastInsertRowid), c.email) };
     });
-    res.status(201).json(getContact(id));
+    res.status(201).json({ ...getContact(id), kept_unsubscribed: Boolean(kept) });
   });
 
   router.put('/contacts/:id', (req, res) => {
     const id = idParam(req);
-    if (!getContact(id)) fail(404, 'That contact no longer exists.');
+    const before = getContact(id);
+    if (!before) fail(404, 'That contact no longer exists.');
     const c = cleanContact(req.body);
     if (db.prepare('SELECT 1 FROM contacts WHERE email = ? AND id <> ?').get(c.email, id)) fail(409, `${c.email} is already another contact.`);
     const status = req.body?.status === 'unsubscribed' ? 'unsubscribed' : 'subscribed';
-    transaction(db, () => {
+    const renamed = c.email !== before.email;
+    const kept = transaction(db, () => {
+      if (renamed) keepOptOuts(db, JSON.stringify([id]));
       db.prepare(`UPDATE contacts SET email = ?, first_name = ?, last_name = ?, status = ?, updated_at = ?,
         unsubscribed_at = CASE WHEN ? = 'unsubscribed' THEN COALESCE(unsubscribed_at, ?) ELSE NULL END WHERE id = ?`)
         .run(c.email, c.first_name, c.last_name, status, now(), status, now(), id);
       if (Array.isArray(req.body?.list_ids)) setLists(id, ids(req.body.list_ids));
       if (req.body?.brands && typeof req.body.brands === 'object') setSubscriptions(db, id, req.body.brands);
+      return renamed ? restoreOptOut(db, id, c.email) : null;
     });
-    res.json(getContact(id));
+    res.json({ ...getContact(id), kept_unsubscribed: Boolean(kept) });
   });
 
   router.delete('/contacts/:id', (req, res) => {
-    db.prepare('DELETE FROM contacts WHERE id = ?').run(idParam(req));
+    const id = idParam(req);
+    transaction(db, () => deleteContacts(JSON.stringify([id])));
     res.json({ ok: true });
   });
 
@@ -137,7 +149,7 @@ export function contactsRouter({ db }) {
     const changed = transaction(db, () => {
       switch (action) {
         case 'delete':
-          return db.prepare('DELETE FROM contacts WHERE id IN (SELECT value FROM json_each(?))').run(chosen).changes;
+          return deleteContacts(chosen);
         case 'unsubscribe':
           return db.prepare(`UPDATE contacts SET status = 'unsubscribed', unsubscribed_at = ?, updated_at = ?
             WHERE status = 'subscribed' AND id IN (SELECT value FROM json_each(?))`).run(now(), now(), chosen).changes;
@@ -167,8 +179,8 @@ export function contactsRouter({ db }) {
     res.json({ changed: Number(changed) });
   });
 
-  // An import never resubscribes someone who unsubscribed, here or in the file: they keep their
-  // choice. A file that says which brands each person gets subscribes them to no others.
+  // An import never resubscribes someone who unsubscribed, here (even if since deleted) or in the
+  // file: they keep their choice. A file that says which brands each person gets subscribes them to no others.
   router.post('/contacts/import', (req, res) => {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : fail(400, 'There are no rows to import.');
     if (rows.length > 100_000) fail(413, 'Import up to 100,000 contacts at a time.');
@@ -204,6 +216,7 @@ export function contactsRouter({ db }) {
         const last = text(row.last_name, 100).replace(/[\r\n]+/g, ' ');
         const existing = find.get(email);
         let id;
+        let stoppedAll = existing?.status === 'unsubscribed';
         if (existing) {
           id = existing.id;
           if (updateNames && (first || last) && (first !== existing.first_name || last !== existing.last_name)) {
@@ -212,11 +225,12 @@ export function contactsRouter({ db }) {
           } else result.unchanged += 1;
         } else {
           id = Number(insert.run(email, first, last, newToken(), now(), now()).lastInsertRowid);
+          stoppedAll = Boolean(restoreOptOut(db, id, email)?.everything);
           result.added += 1;
         }
         if (listId) join.run(id, listId);
         const choices = rowChoices(row, brandIdByName);
-        if (existing?.status === 'unsubscribed' || choices.unsubscribed || choices.left.length
+        if (stoppedAll || choices.unsubscribed || choices.left.length
           || brandIds.some((b) => brandStatus.get(id, b)?.status === 'unsubscribed')) result.keptUnsubscribed += 1;
         if (choices.unsubscribed) unsubscribe.run(choices.unsubscribedAt, now(), id);
         setSubscriptions(db, id, Object.fromEntries(choices.left.map((b) => [b, 'unsubscribed'])));

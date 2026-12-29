@@ -189,6 +189,19 @@ const MIGRATIONS = [
     ALTER TABLE media ADD COLUMN width INTEGER;
     ALTER TABLE media ADD COLUMN height INTEGER;
   `),
+  // Unsubscribes kept after a contact is deleted (optouts.js). unsubscribed_at is set when they
+  // stopped all emails; otherwise they left only the brands in opt_out_brands.
+  (db) => db.exec(`
+    CREATE TABLE opt_outs (
+      email TEXT PRIMARY KEY COLLATE NOCASE,
+      unsubscribed_at TEXT
+    );
+    CREATE TABLE opt_out_brands (
+      email TEXT NOT NULL COLLATE NOCASE REFERENCES opt_outs(email) ON DELETE CASCADE,
+      brand_id INTEGER NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+      PRIMARY KEY (email, brand_id)
+    );
+  `),
 ];
 
 function migrate(db) {
