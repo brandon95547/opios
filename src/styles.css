@@ -29,6 +29,10 @@
   --radius-sm: 7px;
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* The arrow on a dropdown, in the muted color: a picture can't read a token. */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235b6577' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  /* The smallest text in a box. Phones raise it below. */
+  --field-text-min: 13px;
   color-scheme: light;
 }
 
@@ -56,8 +60,14 @@
     --gray-soft: #262b35;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
+    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239aa3b4' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
     color-scheme: dark;
   }
+}
+
+/* iPhones zoom in on a box whose text is under 16px. The second half is a phone held sideways. */
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  :root { --field-text-min: 16px; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -77,6 +87,7 @@ p { margin: 0; }
 a { color: var(--accent-text); }
 code { font-family: var(--mono); font-size: 13px; background: var(--surface-2); border-radius: 4px; padding: 1px 5px; }
 button, input, select, textarea { font: inherit; color: inherit; }
+input, select, textarea { font-size: max(1em, var(--field-text-min)); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .sr-only {
@@ -212,14 +223,20 @@ input:not([type='checkbox']):not([type='radio']), select, textarea {
   width: 100%; min-height: 40px; padding: 8px 11px;
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface);
 }
+/* Safari's own dropdown ignores min-height, so it is drawn here, with our arrow. */
+select {
+  appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; padding-right: 34px; overflow: hidden; text-overflow: ellipsis;
+  background: var(--surface) var(--select-arrow) no-repeat right 10px center / 16px;
+}
 textarea { resize: vertical; line-height: 1.5; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 input[type='checkbox'], input[type='radio'] { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; flex: none; }
 .input-with { display: flex; gap: 8px; }
-.input-with .tool-select { width: auto; flex: none; }
+/* Always shows "Insert…", so it leaves the room to the text box. */
+.input-with .tool-select { flex: none; max-width: 110px; }
 
 .check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.code { font-family: var(--mono); font-size: 13px; line-height: 1.55; tab-size: 2; }
+.code { font-family: var(--mono); font-size: max(13px, var(--field-text-min)); line-height: 1.55; tab-size: 2; }
 .code-tall { min-height: 460px; }
 .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .code-head .tool-select { width: auto; }
@@ -280,7 +297,7 @@ a.table-title:hover, button.table-title:hover { color: var(--accent-text); }
 .row-main .muted { font-size: 13px; }
 
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--border); }
-.bulk-bar select { width: auto; min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.bulk-bar select { width: auto; min-height: 32px; padding: 4px 30px 4px 8px; font-size: max(13px, var(--field-text-min)); }
 
 /* Overview */
 
@@ -353,7 +370,7 @@ a.table-title:hover, button.table-title:hover { color: var(--accent-text); }
 .tool:hover:not(:disabled) { background: var(--surface); color: var(--text); }
 .tool:disabled { opacity: 0.4; cursor: default; }
 .tool-on { background: var(--accent-soft) !important; color: var(--accent-text) !important; }
-.tool-select { width: auto !important; min-height: 32px !important; padding: 3px 8px !important; font-size: 13px; }
+.tool-select { width: auto !important; min-height: 32px !important; padding: 3px 30px 3px 8px !important; font-size: max(13px, var(--field-text-min)); }
 
 .editor-content { min-height: 340px; padding: 20px 22px; outline: none; font-size: 16px; line-height: 1.6; }
 .editor-content:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
@@ -509,10 +526,10 @@ details.card[open] .field { margin-bottom: 12px; }
 .product-chip .muted { font-size: 13px; }
 .product-chip .icon-button { width: 26px; height: 26px; }
 .add-product { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.add-product input { width: auto; min-width: 200px; flex: 1; min-height: 32px !important; padding: 4px 10px !important; font-size: 14px; }
+.add-product input { width: auto; min-width: 200px; flex: 1; min-height: 32px !important; padding: 4px 10px !important; font-size: max(14px, var(--field-text-min)); }
 .color-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .color-field input[type='color'] { width: 42px; height: 38px; padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); flex: none; cursor: pointer; }
-.color-field input:not([type='color']):not([type='checkbox']) { width: 110px; font-family: var(--mono); font-size: 13px; }
+.color-field input:not([type='color']):not([type='checkbox']) { width: 110px; font-family: var(--mono); font-size: max(13px, var(--field-text-min)); }
 .check-small { font-size: 14px; gap: 6px; }
 .number-field { display: flex; align-items: center; gap: 8px; }
 .number-field input { width: 100px; }
