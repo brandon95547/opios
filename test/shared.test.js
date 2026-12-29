@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { guessColumns, mapRows, parseCsv, splitNames, toCsv } from '../shared/csv.js';
 import { isEmail } from '../shared/email.js';
+import { linkAddress } from '../shared/link.js';
 import { fillTags, htmlToText, renderEmail, renderSubject } from '../shared/render.js';
 
 test('CSV: quotes, doubled quotes, line breaks inside quotes, CRLF and a byte-order mark', () => {
@@ -183,4 +184,12 @@ test('every block of a design has an id of its own, whatever was sent', async ()
   assert.equal(blocks[0].id, 'same1', 'a good id is kept');
   assert.equal(new Set(blocks.map((b) => b.id)).size, 4);
   assert.ok(blocks.every((b) => typeof b.id === 'string'));
+});
+
+test('a link typed into a message: completed when it can be, refused when it isn’t allowed', () => {
+  assert.equal(linkAddress('example.com/a'), 'https://example.com/a');
+  assert.equal(linkAddress('ann@example.com'), 'mailto:ann@example.com');
+  assert.equal(linkAddress('tel:+15550100'), 'tel:+15550100');
+  assert.equal(linkAddress('{{unsubscribe_url}}'), '{{unsubscribe_url}}');
+  for (const bad of ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,x', 'ftp://example.com']) assert.equal(linkAddress(bad), '', bad);
 });

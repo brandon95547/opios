@@ -208,6 +208,9 @@ section.card > .card-title:first-child:not(:last-child) { margin-bottom: 12px; }
 .link, .link-button { color: var(--accent-text); font-weight: 500; text-decoration: none; }
 .link:hover, .link-button:hover { text-decoration: underline; }
 .link-button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; }
+/* Links that stand on their own are at least 24px high, so a finger can hit them. */
+.table-title, .link-button, .card-head .link, a.step-title { display: inline-block; }
+.table-title, .link-button, .card-head .link, a.step-title, .template-name { min-height: 24px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .field-label { font-weight: 600; font-size: 14px; padding: 0; }

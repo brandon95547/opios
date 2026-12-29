@@ -75,12 +75,15 @@ function cleanUpdate(body) {
   if (!title) fail(400, 'Give the update a title.');
   const when = body?.happened_at ? new Date(body.happened_at) : new Date();
   if (Number.isNaN(when.getTime())) fail(400, 'The date isn’t a date.');
+  // No kind means new; a kind we don’t know is refused.
+  const kind = body?.kind || 'new';
+  if (!Object.hasOwn(KINDS, kind)) fail(400, `The kind must be one of: ${Object.keys(KINDS).join(', ')}.`);
   return {
     title,
     body: text(body?.body, 2000),
     link: webAddress(body?.link, 'The link'),
     image_url: webAddress(body?.image_url, 'The picture'),
-    kind: body?.kind in KINDS ? body.kind : 'new',
+    kind,
     status: body?.status === 'draft' ? 'draft' : 'published',
     happened_at: when.toISOString(),
   };

@@ -551,6 +551,10 @@ test('brands: updates go into the brand’s newsletter once, to its subscribers,
     assert.equal(viaApi.status, 201);
     assert.equal((await viaApi.json()).product_name, 'Narrava Studio');
     assert.equal((await post(key, { brand: 'Nope', product: 'X', title: 'Y' })).status, 404);
+    for (const kind of ['banana', 'toString']) {
+      assert.equal((await post(key, { brand: 'Phansora', product: 'Never Added', title: 'Y', kind })).status, 400, kind);
+    }
+    assert.doesNotMatch(JSON.stringify((await o.call('GET', '/api/brands')).body), /Never Added/);
 
     await o.call('POST', '/api/contacts', { email: 'ann@example.com', first_name: 'Ann', brand_ids: [phansora.id, skylanex.id] });
     await o.call('POST', '/api/contacts', { email: 'bo@example.com', brand_ids: [skylanex.id] });

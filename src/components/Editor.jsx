@@ -1,6 +1,6 @@
 // The message editor: formatted text with headings, lists, links and pictures, plus personal
 // touches (merge tags such as {{first_name}}). The HTML button shows and edits the code itself.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { MERGE_TAGS } from '../../shared/render.js';
 import { Dialog } from '../ui.jsx';
+import { linkAddress } from '../../shared/link.js';
 import MediaPicker from './MediaPicker.jsx';
 
 const INSERTS = [
@@ -37,13 +38,24 @@ function Tool({ label, active, disabled, onClick, children }) {
 
 function LinkDialog({ open, initial, onSave, onClose }) {
   const [url, setUrl] = useState(initial);
+  const [refused, setRefused] = useState(false);
+  const errorId = useId();
+  // An empty box takes the link away.
+  function save(e) {
+    e.preventDefault();
+    const typed = url.trim();
+    const href = linkAddress(typed);
+    if (typed && !href) setRefused(true);
+    else onSave(href, typed);
+  }
   return (
     <Dialog open={open} onClose={onClose} title="Link">
-      <form onSubmit={(e) => { e.preventDefault(); onSave(url.trim()); }}>
+      <form onSubmit={save}>
         <label className="field">
           <span className="field-label">Web address</span>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" />
+          <input value={url} onChange={(e) => { setUrl(e.target.value); setRefused(false); }} placeholder="https://example.com" aria-invalid={refused || undefined} aria-describedby={refused ? errorId : undefined} />
         </label>
+        {refused && <p id={errorId} className="note note-error" role="alert">That link can’t be used. Give a web address (https://…), an email address or a phone link (tel:…).</p>}
         <div className="dialog-actions">
           <button type="button" className="button" onClick={onClose}>Cancel</button>
           <button type="submit" className="button button-primary">Save link</button>
@@ -75,13 +87,6 @@ function ImageDialog({ open, onSave, onClose }) {
     </Dialog>
   );
 }
-
-const safeUrl = (url) => {
-  if (!url) return '';
-  if (/^(https?:|mailto:|tel:)/i.test(url) || url.startsWith('{{')) return url;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return '';
-  return url.includes('@') && !url.includes('/') ? `mailto:${url}` : `https://${url}`;
-};
 
 export default function Editor({ value, onChange, label = 'Message' }) {
   const [source, setSource] = useState(null);
@@ -131,10 +136,9 @@ export default function Editor({ value, onChange, label = 'Message' }) {
     else run().toggleHeading({ level: Number(kind[1]) }).run();
   }
 
-  function saveLink(url) {
-    const href = safeUrl(url);
+  function saveLink(href, typed) {
     if (!href) run().extendMarkRange('link').unsetLink().run();
-    else if (editor.state.selection.empty && !s.link) run().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href } }] }).run();
+    else if (editor.state.selection.empty && !s.link) run().insertContent({ type: 'text', text: typed, marks: [{ type: 'link', attrs: { href } }] }).run();
     else run().extendMarkRange('link').setLink({ href }).run();
     setDialog(null);
   }

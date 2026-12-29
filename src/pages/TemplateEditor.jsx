@@ -143,7 +143,13 @@ function Form({ template, general, brands }) {
 export default function TemplateEditor() {
   const { id } = useParams();
   const data = useLoad(() => Promise.all([api.get(`/api/templates/${id}`), api.get('/api/settings'), api.get('/api/brands')]), [id]);
-  if (data.error) return <ErrorNote error={data.error} onRetry={data.reload} />;
+  if (data.error) {
+    return (
+      <ErrorNote error={data.error} onRetry={data.reload}>
+        <Link to="/templates" className="button button-small">All templates</Link>
+      </ErrorNote>
+    );
+  }
   if (!data.data) return <Loading />;
   const [template, settings, brands] = data.data;
   return template.kind === 'blocks'

@@ -18,7 +18,7 @@ A simple newsletter system. Keep your contacts, design a template, write a messa
 
 ## Adding updates from scripts
 
-Create a key in **Settings › Adding updates from elsewhere**, then post updates to it. Brands are named. A product that doesn't exist yet is added to the brand. `kind` is `new`, `improved` or `fixed`. Add `"status": "draft"` to keep an update out of newsletters for now.
+Create a key in **Settings › Adding updates from elsewhere**, then post updates to it. Brands are named. A product that doesn't exist yet is added to the brand. `kind` is `new`, `improved` or `fixed` (`new` if left out); anything else is refused. Add `"status": "draft"` to keep an update out of newsletters for now.
 
 ```bash
 curl -X POST https://www.example.com/opios/api/v1/updates \

@@ -49,14 +49,19 @@ export function Dialog({ open, onClose, title, children, wide = false }) {
   const ref = useRef(null);
   const titleId = useId();
   useEffect(() => {
+    if (!open) return undefined;
     const d = ref.current;
-    if (open && !d.open) {
-      d.showModal();
-      // The dialog opens after its fields mount, so focus goes in here: to the field marked for
-      // it, or else the first one (not the close button).
-      (d.querySelector('[data-autofocus]') || d.querySelector('.dialog-body input, .dialog-body select, .dialog-body textarea'))?.focus();
-    }
-    if (!open && d.open) d.close();
+    const opener = document.activeElement;
+    d.showModal();
+    // The dialog opens after its fields mount, so focus goes in here: to the field marked for
+    // it, or else the first one (not the close button).
+    (d.querySelector('[data-autofocus]') || d.querySelector('.dialog-body input, .dialog-body select, .dialog-body textarea'))?.focus();
+    // Most dialogs are taken off the page rather than closed, which drops the focus, so it is
+    // put back here on what opened them.
+    return () => {
+      d.close();
+      if (opener?.isConnected) opener.focus();
+    };
   }, [open]);
   return (
     <dialog
@@ -146,12 +151,14 @@ export function Loading({ label = 'Loading…' }) {
   return <div className="loading" role="status">{label}</div>;
 }
 
-export function ErrorNote({ error, onRetry }) {
+// children: a way out besides trying again, such as a link back to the list.
+export function ErrorNote({ error, onRetry, children }) {
   if (!error) return null;
   return (
     <div className="note note-error" role="alert">
       <span>{error.message || String(error)}</span>
       {onRetry && <button type="button" className="button button-small" onClick={onRetry}>Try again</button>}
+      {children}
     </div>
   );
 }
