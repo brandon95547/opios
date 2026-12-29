@@ -116,7 +116,7 @@ const announcement = page(`
 </table>`);
 
 export const STARTER_TEMPLATES = [
-  { key: 'classic', name: 'Classic', html: classic },
+  { key: 'classic-html', name: 'Classic', html: classic },
   { key: 'minimal', name: 'Minimal', html: minimal },
   { key: 'announcement', name: 'Announcement', html: announcement },
 ];

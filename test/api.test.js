@@ -331,6 +331,21 @@ test('a deleted contact who unsubscribed stays unsubscribed when their address c
   }
 });
 
+test('every starter can be chosen: both Classics make their own kind of template', async () => {
+  const o = await startOpios();
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    const starters = (await o.call('GET', '/api/templates/starters')).body;
+    assert.equal(new Set(starters.map((s) => s.key)).size, starters.length, 'no two starters share a key');
+    for (const starter of starters) {
+      const made = (await o.call('POST', '/api/templates', { starter: starter.key })).body;
+      assert.equal(made.kind, starter.kind, `${starter.name} (${starter.kind})`);
+    }
+  } finally {
+    await o.close();
+  }
+});
+
 test('the whole database downloads as a SQLite copy, without sign-in sessions', async () => {
   const o = await startOpios();
   try {
