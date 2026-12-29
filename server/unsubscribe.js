@@ -3,7 +3,8 @@
 // security scanners open every link in an email. Mail apps' own Unsubscribe buttons post here
 // directly (one-click unsubscribe, RFC 8058).
 import express from 'express';
-import { now } from './db.js';
+import { setSubscriptions, subscribeToBrand } from './contacts.js';
+import { now, transaction } from './db.js';
 import { esc, page } from './page.js';
 
 export function unsubscribeRouter({ db, settings }) {
@@ -17,8 +18,6 @@ export function unsubscribeRouter({ db, settings }) {
   // ?b=<brand> on a brand's emails: that brand's subscription is the one changed.
   const brandOf = (req) => (Number(req.query.b) ? db.prepare('SELECT id, name, heading FROM brands WHERE id = ?').get(Number(req.query.b)) || null : null);
   const brandStatus = (contact, brand) => db.prepare('SELECT status FROM subscriptions WHERE contact_id = ? AND brand_id = ?').get(contact.id, brand.id)?.status;
-  const setBrand = (contact, brand, status) => db.prepare(`INSERT INTO subscriptions (contact_id, brand_id, status, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT (contact_id, brand_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`).run(contact.id, brand.id, status, now());
   const stopAll = (contact) => db.prepare("UPDATE contacts SET status = 'unsubscribed', unsubscribed_at = COALESCE(unsubscribed_at, ?), updated_at = ? WHERE id = ?").run(now(), now(), contact.id);
   const allowAll = (contact) => db.prepare("UPDATE contacts SET status = 'subscribed', unsubscribed_at = NULL, updated_at = ? WHERE id = ?").run(now(), contact.id);
   const nameOf = (brand) => brand?.heading || brand?.name || from();
@@ -28,10 +27,11 @@ export function unsubscribeRouter({ db, settings }) {
     ? page('Unsubscribe link', '<h1>This was a test email</h1><p>In the emails you send, this link opens a page where the reader can unsubscribe.</p>')
     : page('Link not found', '<h1>This link doesn’t work</h1><p>It may be from an old email. To stop getting emails, reply to one and ask to be taken off the list.</p>'));
 
+  // The button brings back what its link names: the one brand, or everything they were getting.
   const unsubscribedPage = (contact, token, brand, all) => page('Unsubscribed', `
     <h1>You’re unsubscribed</h1>
     <p>${esc(contact.email)} won’t get ${all || !brand ? `emails from ${esc(from())}` : esc(nameOf(brand))} anymore.</p>
-    <form method="post" action="${here(token, all ? null : brand, '/resubscribe')}"><button class="quiet" type="submit">I changed my mind, subscribe me again</button></form>`);
+    <form method="post" action="${here(token, brand, '/resubscribe')}"><button class="quiet" type="submit">I changed my mind, subscribe me again${all && brand ? ` to ${esc(nameOf(brand))}` : ''}</button></form>`);
 
   router.get('/:token', (req, res) => {
     const contact = find(req.params.token);
@@ -52,7 +52,7 @@ export function unsubscribeRouter({ db, settings }) {
     const contact = find(req.params.token);
     if (!contact) return unknown(res, req.params.token);
     const brand = brandOf(req);
-    if (brand) setBrand(contact, brand, 'unsubscribed');
+    if (brand) setSubscriptions(db, contact.id, { [brand.id]: 'unsubscribed' });
     else stopAll(contact);
     if (req.body?.['List-Unsubscribe'] === 'One-Click') return res.type('text').send('Unsubscribed.');
     res.send(unsubscribedPage(contact, req.params.token, brand, !brand));
@@ -69,8 +69,8 @@ export function unsubscribeRouter({ db, settings }) {
     const contact = find(req.params.token);
     if (!contact) return unknown(res, req.params.token);
     const brand = brandOf(req);
-    allowAll(contact);
-    if (brand) setBrand(contact, brand, 'subscribed');
+    if (brand) transaction(db, () => subscribeToBrand(db, contact.id, brand.id));
+    else allowAll(contact);
     res.send(page('Subscribed', `<h1>You’re subscribed again</h1><p>${esc(contact.email)} will get ${brand ? esc(nameOf(brand)) : `emails from ${esc(from())}`}.</p>`));
   });
 

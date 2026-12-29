@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { isEmail, normalizeEmail } from '../shared/email.js';
-import { newToken, setSubscriptions } from './contacts.js';
+import { newToken, subscribeToBrand } from './contacts.js';
 import { now, transaction } from './db.js';
 import { createTransport } from './mailer.js';
 import { esc, page } from './page.js';
@@ -110,12 +110,12 @@ export function joinRouter({ db, settings, key, log = console }) {
     const link = readLink(req.query.t);
     if (!link) return badLink(res);
     transaction(db, () => {
-      // Pressing Confirm is a fresh yes, so it also undoes an earlier unsubscribe.
+      // Pressing Confirm is a fresh yes to this brand, so it also undoes an earlier unsubscribe from it.
       db.prepare(`INSERT INTO contacts (email, token, source, created_at, updated_at) VALUES (?, ?, 'signup', ?, ?)
-        ON CONFLICT (email) DO UPDATE SET status = 'subscribed', unsubscribed_at = NULL, updated_at = excluded.updated_at`)
+        ON CONFLICT (email) DO NOTHING`)
         .run(link.email, newToken(), now(), now());
       const { id } = db.prepare('SELECT id FROM contacts WHERE email = ?').get(link.email);
-      setSubscriptions(db, id, { [link.brand.id]: 'subscribed' });
+      subscribeToBrand(db, id, link.brand.id);
     });
     return say(res, 200, 'You’re subscribed', `${link.email} will get ${link.brand.heading || link.brand.name}.`);
   });

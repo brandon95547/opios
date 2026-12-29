@@ -27,6 +27,16 @@ export function setSubscriptions(db, contactId, subs) {
   }
 }
 
+// Someone asks for one brand's emails. If they had stopped all emails, only that brand comes back:
+// the others they were getting are kept as unsubscribed. Run it inside a transaction.
+export function subscribeToBrand(db, contactId, brandId) {
+  db.prepare(`UPDATE subscriptions SET status = 'unsubscribed', updated_at = ?
+    WHERE contact_id = ? AND status = 'subscribed' AND (SELECT status FROM contacts WHERE id = contact_id) = 'unsubscribed'`)
+    .run(now(), contactId);
+  db.prepare("UPDATE contacts SET status = 'subscribed', unsubscribed_at = NULL, updated_at = ? WHERE id = ?").run(now(), contactId);
+  setSubscriptions(db, contactId, { [brandId]: 'subscribed' });
+}
+
 // What an imported row says its person chose: whether they left altogether and when, the brands
 // they left, and the only brands they get (null when the file doesn't say).
 function rowChoices(row, brandIdByName) {

@@ -584,3 +584,58 @@ test('signup from a website: closed until email is set up, then stored only once
     await smtp.close();
   }
 });
+
+test('coming back for one brand after stopping all emails brings back only that brand', async () => {
+  const smtp = await startSmtp();
+  const o = await startOpios();
+  const post = (url, fields = {}) => fetch(o.base + url, { method: 'POST', body: new URLSearchParams(fields) })
+    .then(async (r) => ({ status: r.status, body: await r.text() }));
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@example.com' });
+    await o.call('PUT', '/api/settings/general', { publicUrl: 'https://news.example.com', ratePerMinute: 20 });
+    const a = (await o.call('POST', '/api/brands', { name: 'Phansora' })).body.id;
+    const b = (await o.call('POST', '/api/brands', { name: 'Skylanex' })).body.id;
+    const add = async (email) => {
+      const { id } = (await o.call('POST', '/api/contacts', { email, brand_ids: [a, b] })).body;
+      return { id, token: o.opios.db.prepare('SELECT token FROM contacts WHERE id = ?').get(id).token };
+    };
+    const state = async ({ id }) => {
+      const c = (await o.call('GET', '/api/contacts')).body.contacts.find((x) => x.id === id);
+      return { status: c.status, a: c.brands[a], b: c.brands[b] };
+    };
+    const onlyA = { status: 'subscribed', a: 'subscribed', b: 'unsubscribed' };
+    const both = { status: 'subscribed', a: 'subscribed', b: 'subscribed' };
+
+    // Signing up on one brand's website.
+    const ann = await add('ann@example.com');
+    await post(`/u/${ann.token}/all`);
+    await post('/join', { brand: 'Phansora', email: 'ann@example.com' });
+    const t = smtp.received.at(-1).text.replace(/\r\n/g, '\n').match(/join\/confirm\?t=([\w-]+\.[\w-]+)/)[1];
+    assert.equal((await post(`/join/confirm?t=${t}`)).status, 200);
+    assert.deepEqual(await state(ann), onlyA);
+
+    // The button on the page one brand's email opens, which names that brand.
+    const bo = await add('bo@example.com');
+    await post(`/u/${bo.token}/all`);
+    const opened = await (await fetch(`${o.base}/u/${bo.token}?b=${a}`)).text();
+    assert.match(opened, /subscribe me again to Phansora Updates/);
+    assert.match(opened, new RegExp(`action="${bo.token}/resubscribe\\?b=${a}"`));
+    await post(`/u/${bo.token}/resubscribe?b=${a}`);
+    assert.deepEqual(await state(bo), onlyA);
+
+    // Undoing "stop all" itself brings back what they had, and one brand never touches another
+    // for someone who hadn't stopped all emails.
+    const cy = await add('cy@example.com');
+    const stopped = await post(`/u/${cy.token}/all`);
+    assert.doesNotMatch(stopped.body, /resubscribe\?b=/);
+    await post(`/u/${cy.token}/resubscribe`);
+    assert.deepEqual(await state(cy), both);
+    await post(`/u/${cy.token}?b=${a}`);
+    await post(`/u/${cy.token}/resubscribe?b=${a}`);
+    assert.deepEqual(await state(cy), both);
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});
