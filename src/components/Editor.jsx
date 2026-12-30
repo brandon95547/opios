@@ -1,6 +1,6 @@
 // The message editor: formatted text with headings, lists, links and pictures, plus personal
 // touches (merge tags such as {{first_name}}). The HTML button shows and edits the code itself.
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
@@ -19,7 +19,7 @@ const INSERTS = [
   ...MERGE_TAGS.filter((t) => t.tag !== 'subject').map((t) => ({ value: `{{${t.tag}}}`, label: t.label })),
 ];
 
-function Tool({ label, active, disabled, onClick, children }) {
+export function Tool({ label, active, disabled, onClick, children }) {
   return (
     <button
       type="button"
@@ -107,6 +107,11 @@ export default function Editor({ value, onChange, label = 'Message' }) {
     editorProps: { attributes: { class: 'editor-content', 'aria-label': label, 'aria-multiline': 'true', role: 'textbox' } },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
+
+  // An undo in the template editor changes this block’s text from outside, so the editor follows it.
+  useEffect(() => {
+    if (editor && value !== editor.getHTML()) editor.commands.setContent(value, { emitUpdate: false });
+  }, [editor, value]);
 
   const s = useEditorState({
     editor,

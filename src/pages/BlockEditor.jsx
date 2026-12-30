@@ -1,9 +1,9 @@
 // The visual template editor: the email as it will look, built from blocks. Click a block in the
 // preview (or the list) to change it; add, move and remove blocks; set the colors and font.
 // The preview is the real email, compiled with MJML as it is when the template is saved.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ChevronLeft, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Copy, Plus, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { api } from '../api.js';
 import { BLOCK_TYPES, designProblem, designToMjml, newBlock, normalizeDesign, productsOptions, updatesOptions } from '../../shared/design.js';
 import { SAMPLE_UPDATES, renderUpdatesHtml } from '../../shared/updates.js';
@@ -12,9 +12,15 @@ import { SAMPLE_CONTACT, renderEmail } from '../../shared/render.js';
 import { Dialog, PageHeader, useToast } from '../ui.jsx';
 import { FitStage, SizeToggle } from '../components/EmailPreview.jsx';
 import { BlockSettings, StyleSettings } from '../components/BlockSettings.jsx';
+import { Tool } from '../components/Editor.jsx';
+import { useHistory } from '../history.js';
 
 const SAMPLE_MESSAGE = '<p>Hi {{first_name|there}},</p><p><em>Sample text.</em> Each newsletter’s own words go here: you write them in Messages › New message, each time you send one. The template keeps the design; the message changes every issue.</p>';
 const ADDABLE = ['text', 'image', 'button', 'section', 'updates', 'products', 'cards', 'callout', 'columns', 'divider', 'spacer', 'masthead', 'header', 'footer'];
+
+// Text boxes keep their own undo while typing; everywhere else the editor’s Undo takes the shortcut.
+const TEXT_INPUT = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+const isTextEntry = (el) => Boolean(el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_INPUT.has(el.type))));
 
 const summary = (b) => {
   const plain = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -37,11 +43,13 @@ const summary = (b) => {
 
 // The email in a frame. Clicking a block selects it; the chosen one is outlined. The frame runs
 // no scripts of its own: this page listens to it from outside.
-function BlockPreview({ html, selected, onSelect, size }) {
+function BlockPreview({ html, selected, onSelect, onKey, size }) {
   const frame = useRef(null);
   const scroll = useRef(0);
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
 
   const mark = (doc, id, reveal) => {
     if (!doc) return;
@@ -67,6 +75,7 @@ function BlockPreview({ html, selected, onSelect, size }) {
       const id = el && [...el.classList].find((c) => c.startsWith('obk-'))?.slice(4);
       if (id) selectRef.current(id);
     });
+    doc.addEventListener('keydown', (e) => keyRef.current?.(e));
     mark(doc, selected, false);
     frame.current.contentWindow.scrollTo(0, scroll.current);
     frame.current.contentWindow.addEventListener('scroll', () => { scroll.current = frame.current?.contentWindow?.scrollY || 0; });
@@ -83,11 +92,13 @@ function BlockPreview({ html, selected, onSelect, size }) {
 
 export default function BlockEditor({ template, brands, general }) {
   const toast = useToast();
-  const [name, setName] = useState(template.name);
-  const [brandId, setBrandId] = useState(template.brand_id || '');
-  const [design, setDesign] = useState(() => normalizeDesign(template.design));
-  const [saved, setSaved] = useState(() => JSON.stringify({ name: template.name, brandId: template.brand_id || '', design: normalizeDesign(template.design) }));
-  const [selected, setSelected] = useState(() => normalizeDesign(template.design).blocks[0]?.id || null);
+  const [initial] = useState(() => {
+    const design = normalizeDesign(template.design);
+    return { doc: { name: template.name, brandId: template.brand_id || '', design }, selected: design.blocks[0]?.id || null };
+  });
+  const { doc, selected, canUndo, canRedo, change, select, replace, undo, redo } = useHistory(initial.doc, initial.selected);
+  const { name, brandId, design } = doc;
+  const [saved, setSaved] = useState(() => JSON.stringify(initial.doc));
   const [tab, setTab] = useState('blocks');
   const [view, setView] = useState('edit');
   const [size, setSize] = useState('desktop');
@@ -97,7 +108,7 @@ export default function BlockEditor({ template, brands, general }) {
   const [busy, setBusy] = useState(false);
 
   const brand = brands.find((b) => b.id === Number(brandId)) || null;
-  const dirty = JSON.stringify({ name, brandId, design }) !== saved;
+  const dirty = JSON.stringify(doc) !== saved;
   const problem = designProblem(design);
   const block = design.blocks.find((b) => b.id === selected);
 
@@ -151,50 +162,69 @@ export default function BlockEditor({ template, brands, general }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const setBlocks = (fn) => setDesign((d) => ({ ...d, blocks: fn(d.blocks) }));
-  const updateBlock = (next) => setBlocks((blocks) => blocks.map((b) => (b.id === next.id ? next : b)));
-  const move = (id, by) => setBlocks((blocks) => {
-    const i = blocks.findIndex((b) => b.id === id);
+  const changeDesign = (fn, options) => change((d) => {
+    const next = fn(d.design);
+    return next === d.design ? d : { ...d, design: next };
+  }, options);
+  // Typing in a field changes it a letter at a time; quick changes to the same field make one undo step.
+  const updateBlock = (next) => {
+    const prev = design.blocks.find((b) => b.id === next.id);
+    const keys = prev ? Object.keys(next).filter((k) => next[k] !== prev[k]) : [];
+    if (prev && !keys.length) return;
+    const mergeKey = keys.length && keys.every((k) => typeof next[k] === 'string' || typeof next[k] === 'number')
+      ? `block:${next.id}:${keys.join(',')}` : null;
+    changeDesign((d) => ({ ...d, blocks: d.blocks.map((b) => (b.id === next.id ? next : b)) }), { mergeKey });
+  };
+  const setSettings = (settings) => {
+    const keys = Object.keys(settings).filter((k) => settings[k] !== design.settings[k]);
+    if (!keys.length) return;
+    const mergeKey = keys.every((k) => typeof settings[k] === 'string' || typeof settings[k] === 'number') ? `style:${keys.join(',')}` : null;
+    changeDesign((d) => ({ ...d, settings }), { mergeKey });
+  };
+  const move = (id, by) => changeDesign((d) => {
+    const i = d.blocks.findIndex((b) => b.id === id);
     const j = i + by;
-    if (i < 0 || j < 0 || j >= blocks.length) return blocks;
-    const copy = [...blocks];
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-    return copy;
+    if (i < 0 || j < 0 || j >= d.blocks.length) return d;
+    const blocks = [...d.blocks];
+    [blocks[i], blocks[j]] = [blocks[j], blocks[i]];
+    return { ...d, blocks };
   });
   const add = (type) => {
     const b = newBlock(type);
-    setBlocks((blocks) => {
-      const i = blocks.findIndex((x) => x.id === selected);
-      const copy = [...blocks];
-      copy.splice(i < 0 ? copy.length : i + 1, 0, b);
-      return copy;
-    });
-    setSelected(b.id);
+    changeDesign((d) => {
+      const i = d.blocks.findIndex((x) => x.id === selected);
+      const blocks = [...d.blocks];
+      blocks.splice(i < 0 ? blocks.length : i + 1, 0, b);
+      return { ...d, blocks };
+    }, { select: b.id });
   };
   const duplicate = (id) => {
     const original = design.blocks.find((b) => b.id === id);
+    if (!original) return;
     const b = { ...structuredClone(original), id: newBlock(original.type).id };
-    setBlocks((blocks) => {
-      const copy = [...blocks];
-      copy.splice(blocks.findIndex((x) => x.id === id) + 1, 0, b);
-      return copy;
-    });
-    setSelected(b.id);
+    changeDesign((d) => {
+      const i = d.blocks.findIndex((x) => x.id === id);
+      if (i < 0) return d;
+      const blocks = [...d.blocks];
+      blocks.splice(i + 1, 0, b);
+      return { ...d, blocks };
+    }, { select: b.id });
   };
-  const remove = (id) => {
-    const i = design.blocks.findIndex((b) => b.id === id);
-    setBlocks((blocks) => blocks.filter((b) => b.id !== id));
-    setSelected(design.blocks[i + 1]?.id || design.blocks[i - 1]?.id || null);
-  };
+  const remove = (id) => changeDesign((d) => (d.blocks.some((b) => b.id === id) ? { ...d, blocks: d.blocks.filter((b) => b.id !== id) } : d), {
+    select: (next, prev) => {
+      const i = prev.design.blocks.findIndex((b) => b.id === id);
+      return next.design.blocks[i]?.id || next.design.blocks[i - 1]?.id || null;
+    },
+  });
 
   async function save() {
     if (busy || problem) return;
     setBusy(true);
     try {
       const t = await api.put(`/api/templates/${template.id}`, { name, brand_id: brandId || null, design });
-      const clean = normalizeDesign(t.design);
-      setDesign(clean);
-      setSaved(JSON.stringify({ name: t.name, brandId: t.brand_id || '', design: clean }));
+      const clean = { name: t.name, brandId: t.brand_id || '', design: normalizeDesign(t.design) };
+      replace(clean);
+      setSaved(JSON.stringify(clean));
       toast('Template saved.');
     } catch (err) {
       toast(err.message, 'error');
@@ -211,6 +241,21 @@ export default function BlockEditor({ template, brands, general }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Cmd-Z and Ctrl-Z undo; Shift with them, or Ctrl-Y, redo. The preview frame passes its key
+  // presses here too, since they never reach this page on their own.
+  const onHistoryKey = useCallback((e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    if (isTextEntry(e.target) || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    if (key === 'y' || e.shiftKey) redo(); else undo();
+  }, [undo, redo]);
+  useEffect(() => {
+    window.addEventListener('keydown', onHistoryKey);
+    return () => window.removeEventListener('keydown', onHistoryKey);
+  }, [onHistoryKey]);
 
   const blocksList = useMemo(() => design.blocks, [design.blocks]);
 
@@ -231,11 +276,11 @@ export default function BlockEditor({ template, brands, general }) {
             <div className="field-row">
               <label className="field">
                 <span className="field-label">Name</span>
-                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+                <input value={name} onChange={(e) => change((d) => ({ ...d, name: e.target.value }), { mergeKey: 'name' })} maxLength={100} />
               </label>
               <label className="field">
                 <span className="field-label">Brand</span>
-                <select value={brandId} onChange={(e) => setBrandId(e.target.value ? Number(e.target.value) : '')}>
+                <select value={brandId} onChange={(e) => { const value = e.target.value ? Number(e.target.value) : ''; change((d) => ({ ...d, brandId: value })); }}>
                   <option value="">Any brand</option>
                   {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
@@ -243,18 +288,24 @@ export default function BlockEditor({ template, brands, general }) {
             </div>
           </section>
           <section className="card stack">
-            <div className="segmented" role="group" aria-label="Edit">
-              <button type="button" aria-pressed={tab === 'blocks'} onClick={() => setTab('blocks')}>Blocks</button>
-              <button type="button" aria-pressed={tab === 'style'} onClick={() => setTab('style')}>Look and colors</button>
+            <div className="builder-bar">
+              <div className="segmented" role="group" aria-label="Edit">
+                <button type="button" aria-pressed={tab === 'blocks'} onClick={() => setTab('blocks')}>Blocks</button>
+                <button type="button" aria-pressed={tab === 'style'} onClick={() => setTab('style')}>Look and colors</button>
+              </div>
+              <span className="tool-group" role="group" aria-label="Undo and redo">
+                <Tool label="Undo" disabled={!canUndo} onClick={undo}><Undo2 size={17} /></Tool>
+                <Tool label="Redo" disabled={!canRedo} onClick={redo}><Redo2 size={17} /></Tool>
+              </span>
             </div>
             {tab === 'style' ? (
-              <StyleSettings settings={design.settings} onChange={(settings) => setDesign((d) => ({ ...d, settings }))} brand={brand} />
+              <StyleSettings settings={design.settings} onChange={setSettings} brand={brand} />
             ) : (
               <>
                 <ol className="block-list" aria-label="Blocks, top to bottom">
                   {blocksList.map((b, i) => (
                     <li key={b.id} className={b.id === selected ? 'block-row block-on' : 'block-row'}>
-                      <button type="button" className="block-pick" onClick={() => setSelected(b.id)} aria-current={b.id === selected ? 'true' : undefined}>
+                      <button type="button" className="block-pick" onClick={() => select(b.id)} aria-current={b.id === selected ? 'true' : undefined}>
                         <span className="block-type">{BLOCK_TYPES[b.type]}</span>
                         <span className="block-summary muted">{summary(b)}</span>
                       </button>
@@ -291,7 +342,7 @@ export default function BlockEditor({ template, brands, general }) {
               <span className="muted preview-note">Click a block to change it</span>
               <SizeToggle size={size} onChange={setSize} />
             </div>
-            {html ? <BlockPreview html={html} selected={selected} onSelect={(id) => { setSelected(id); setTab('blocks'); }} size={size} /> : <div className="loading">Drawing the email…</div>}
+            {html ? <BlockPreview html={html} selected={selected} onSelect={(id) => { select(id); setTab('blocks'); }} onKey={onHistoryKey} size={size} /> : <div className="loading">Drawing the email…</div>}
           </div>
         </div>
       </div>

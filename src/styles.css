@@ -579,6 +579,7 @@ details.card[open] .field { margin-bottom: 12px; }
 /* The visual template editor */
 
 .builder .compose-write { min-width: 0; }
+.builder-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .block-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .block-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
 .block-row + .block-row { border-top: 1px solid var(--border); }
