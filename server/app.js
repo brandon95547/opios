@@ -6,6 +6,7 @@ import { loadKey } from './secrets.js';
 import { createAuth } from './auth.js';
 import { createSettings } from './settings.js';
 import { createSender } from './sender.js';
+import { createBounceChecker } from './bounces.js';
 import { contactsRouter } from './contacts.js';
 import { templatesRouter, recompileBrandTemplates } from './templates.js';
 import { brandsRouter, apiRouter } from './brands.js';
@@ -37,13 +38,14 @@ function errors(err, req, res, next) { // eslint-disable-line no-unused-vars
   res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong on the server.' });
 }
 
-export function createApp({ dataDir, production = false, basePath = '', setupCode = '', trustProxy = 'loopback', log = console } = {}) {
+export function createApp({ dataDir, production = false, basePath = '', setupCode = '', trustProxy = 'loopback', log = console, bounceFirstDelayMs = 5_000 } = {}) {
   const db = openDb(dataDir);
   // Pictures uploaded before uploads were fitted for email: sized once, in the background.
   fitUploadedPictures({ db, dataDir, log }).catch((err) => log.error('Fitting uploaded pictures:', err));
   const key = loadKey(dataDir);
   const settings = createSettings(db, key);
   const sender = createSender({ db, settings, log });
+  const bounces = createBounceChecker({ db, settings, log, firstDelayMs: bounceFirstDelayMs });
   const auth = createAuth(db, { cookiePath: basePath || '/', setupCode, production });
 
   const app = express();
@@ -79,22 +81,26 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   api.use(campaignsRouter({ db, settings, sender }));
   api.use(brandsRouter({ db, onBrandChanged: (id) => recompileBrandTemplates(db, id).catch((err) => log.error('Recompiling templates:', err)) }));
   api.use(mediaRouter({ db, dataDir, basePath, settings }));
-  api.use(settingsRouter({ settings }));
+  api.use(settingsRouter({ settings, bounces }));
   api.use(exportRouter({ db }));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   api.use(errors);
   site.use('/api', api);
   app.use(basePath || '/', site);
 
-  // Picks up any message that was being sent when the app last stopped.
+  // Picks up any message that was being sent when the app last stopped, and checks the inbox
+  // for bounce emails shortly after starting and then every few minutes.
   sender.kick();
+  bounces.start();
 
   return {
     app,
     db,
     sender,
+    bounces,
     settings,
     async close() {
+      await bounces.stop();
       await sender.stop();
       db.close();
     },

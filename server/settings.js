@@ -8,8 +8,12 @@ import { fail, text } from './http.js';
 const DEFAULT_SMTP = {
   provider: 'gmail', host: PROVIDERS.gmail.host, port: PROVIDERS.gmail.port, security: PROVIDERS.gmail.security,
   user: '', passSealed: '', fromName: '', fromEmail: '', replyTo: '',
+  imapHost: '', imapPort: 993, imapSecurity: 'ssl',
+  readBounces: true,
 };
 const DEFAULT_GENERAL = { orgName: '', address: '', publicUrl: '', ratePerMinute: 20, timeZone: '', trackClicks: true };
+// Where the last inbox check stopped (bounces.js), and how it went.
+const DEFAULT_BOUNCE_STATE = { mailbox: '', uidValidity: null, lastUid: null, lastCheckedAt: null, lastError: null, lastSetAside: 0 };
 
 const validTimeZone = (zone) => {
   try {
@@ -44,10 +48,26 @@ export function createSettings(db, key) {
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   ).run(name, JSON.stringify(value));
 
+  // Older saves may not carry the inbox settings: the provider's IMAP server fills them in.
+  function withInbox(saved) {
+    const imap = (PROVIDERS[saved.provider] || PROVIDERS.other).imap;
+    return {
+      ...saved,
+      imapHost: saved.imapHost || imap.host,
+      imapPort: Number(saved.imapPort) || imap.port,
+      imapSecurity: saved.imapSecurity in SECURITY ? saved.imapSecurity : imap.security,
+      readBounces: saved.readBounces !== false,
+    };
+  }
+
   // The account as the mailer needs it, password included.
   function smtp() {
     const { passSealed, ...rest } = read('smtp', DEFAULT_SMTP);
-    return { ...rest, pass: passSealed ? decrypt(key, passSealed) : '', passUnreadable: Boolean(passSealed) && decrypt(key, passSealed) === null };
+    return {
+      ...withInbox(rest),
+      pass: passSealed ? decrypt(key, passSealed) : '',
+      passUnreadable: Boolean(passSealed) && decrypt(key, passSealed) === null,
+    };
   }
 
   // The account as the Settings page shows it.
@@ -70,8 +90,18 @@ export function createSettings(db, key) {
     if (!isEmail(fromEmail)) fail(400, 'Enter the email address messages come from.');
     const replyTo = normalizeEmail(input?.replyTo);
     if (replyTo && !isEmail(replyTo)) fail(400, 'The reply-to address isn’t a valid email address.');
+    // The inbox bounce emails are read from: the provider's server unless another was entered.
+    const imapPreset = PROVIDERS[provider].imap;
+    const imapHost = input?.imapHost === undefined ? imapPreset.host : text(input.imapHost, 253).toLowerCase();
+    if (imapHost && !/^[a-z0-9.-]+$/.test(imapHost)) fail(400, 'Enter the inbox server’s address, such as imap.example.com.');
+    const imapPort = input?.imapPort === undefined || input.imapPort === '' ? (imapPreset.port || 993) : Number(input.imapPort);
+    if (!Number.isInteger(imapPort) || imapPort < 1 || imapPort > 65535) fail(400, 'The inbox port is a number from 1 to 65535.');
+    const imapSecurity = input?.imapSecurity in SECURITY ? input.imapSecurity : imapPreset.security;
     const saved = smtp();
     const pass = typeof input?.pass === 'string' && input.pass !== '' ? input.pass : saved.pass;
+    const readBounces = input?.readBounces === undefined
+      ? saved.readBounces !== false
+      : input.readBounces !== false && input.readBounces !== 'false';
     return {
       provider, host, port, security,
       user: oneLine(input?.user, 254),
@@ -79,6 +109,8 @@ export function createSettings(db, key) {
       fromName: oneLine(input?.fromName, 100),
       fromEmail,
       replyTo,
+      imapHost, imapPort, imapSecurity,
+      readBounces,
     };
   }
 
@@ -116,7 +148,15 @@ export function createSettings(db, key) {
 
   const smtpReady = (s = smtp()) => Boolean(s.host && s.fromEmail && (!s.user || s.pass));
 
-  return { smtp, smtpForBrowser, general, cleanSmtp, saveSmtp, saveGeneral, smtpReady };
+  // Where the last inbox check stopped, and how it went.
+  const bounceState = () => read('bounce', DEFAULT_BOUNCE_STATE);
+  function saveBounceState(patch) {
+    const next = { ...bounceState(), ...patch };
+    write('bounce', next);
+    return next;
+  }
+
+  return { smtp, smtpForBrowser, general, cleanSmtp, saveSmtp, saveGeneral, smtpReady, bounceState, saveBounceState };
 }
 
 // Where a contact's unsubscribe link points, and the List-Unsubscribe headers that put an

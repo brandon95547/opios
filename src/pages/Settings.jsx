@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck, Download } from 'lucide-react';
 import { BASE, api, apiUrl } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { PROVIDERS, SECURITY } from '../../shared/providers.js';
-import { ErrorNote, Loading, PageHeader, Switch, useLoad, useToast } from '../ui.jsx';
+import { ErrorNote, Loading, PageHeader, Switch, formatDateTime, plural, useLoad, useToast } from '../ui.jsx';
 import { ApiKeysSection, BrandsSection } from './SettingsBrands.jsx';
 
 const BROWSER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -26,7 +26,7 @@ function Result({ result }) {
   return <p className={result.ok ? 'result result-ok' : 'result result-error'} role="status"><Icon size={18} aria-hidden="true" />{result.message}</p>;
 }
 
-function AccountForm({ smtp, onSaved }) {
+function AccountForm({ smtp, onUpdate }) {
   const toast = useToast();
   const [form, setForm] = useState({ ...smtp, pass: '' });
   const [busy, setBusy] = useState('');
@@ -38,8 +38,8 @@ function AccountForm({ smtp, onSaved }) {
   function chooseProvider(provider) {
     const p = PROVIDERS[provider];
     set(provider === 'other'
-      ? { provider, host: form.provider === 'other' ? form.host : '', port: p.port, security: p.security }
-      : { provider, host: p.host, port: p.port, security: p.security });
+      ? { provider, host: form.provider === 'other' ? form.host : '', port: p.port, security: p.security, imapHost: form.provider === 'other' ? form.imapHost : '', imapPort: p.imap.port, imapSecurity: p.imap.security }
+      : { provider, host: p.host, port: p.port, security: p.security, imapHost: p.imap.host, imapPort: p.imap.port, imapSecurity: p.imap.security });
   }
 
   // For Gmail and the like, the sign-in address is also the one messages come from.
@@ -53,9 +53,11 @@ function AccountForm({ smtp, onSaved }) {
     setResult(null);
     try {
       if (kind === 'save') {
-        const { smtp: saved } = await api.put('/api/settings/smtp', form);
+        // The bounce switch saves on its own, so a save here doesn't undo it.
+        const { readBounces, ...account } = form;
+        const { smtp: saved, bounces } = await api.put('/api/settings/smtp', account);
         setForm({ ...saved, pass: '' });
-        onSaved(saved);
+        onUpdate({ smtp: saved, bounces });
         toast('Email account saved.');
       } else if (kind === 'verify') {
         await api.post('/api/settings/smtp/verify', form);
@@ -120,6 +122,27 @@ function AccountForm({ smtp, onSaved }) {
             />
           </label>
         </div>
+        {isOther && (
+          <>
+            <div className="field-row field-row-3">
+              <label className="field field-grow">
+                <span className="field-label">Inbox (IMAP) server <span className="muted">(for bounce emails)</span></span>
+                <input value={form.imapHost} onChange={(e) => set({ imapHost: e.target.value })} placeholder="imap.example.com" />
+              </label>
+              <label className="field">
+                <span className="field-label">Inbox port</span>
+                <input type="number" min={1} max={65535} value={form.imapPort} onChange={(e) => set({ imapPort: Number(e.target.value) })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Inbox security</span>
+                <select value={form.imapSecurity} onChange={(e) => set({ imapSecurity: e.target.value })}>
+                  {Object.entries(SECURITY).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+            <p className="field-hint">Bounce emails are read from this inbox with the same username and password. Leave the server empty to skip it.</p>
+          </>
+        )}
         {smtp.passUnreadable && <p className="note note-warn">The saved password can’t be read any more (the key in the data folder changed). Enter it again.</p>}
         <div className="field-row field-row-3">
           <label className="field">
@@ -142,6 +165,88 @@ function AccountForm({ smtp, onSaved }) {
           <button type="button" className="button" disabled={Boolean(busy) || !form.fromEmail} onClick={() => run('test')}>{busy === 'test' ? 'Sending…' : 'Send me a test email'}</button>
         </div>
       </form>
+    </section>
+  );
+}
+
+// Reads bounce emails from the account's inbox. The switch saves on its own, like link counting.
+function BounceSection({ smtp, bounces, onUpdate }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState('');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const preset = PROVIDERS[smtp.provider] || PROVIDERS.other;
+  const on = bounces.enabled;
+
+  async function flip(next) {
+    setBusy('switch');
+    setError('');
+    setResult(null);
+    try {
+      // Send the saved account, not whatever is half-typed in the form above.
+      const saved = await api.put('/api/settings/smtp', { ...smtp, readBounces: next });
+      onUpdate(saved);
+      toast(next ? 'Reading bounce emails turned on.' : 'Reading bounce emails turned off.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function check() {
+    setBusy('check');
+    setError('');
+    setResult(null);
+    try {
+      const r = await api.post('/api/settings/bounces/check');
+      onUpdate({ bounces: r.status });
+      let message;
+      if (r.setAside) message = `Set aside ${plural(r.setAside, 'address', 'addresses')} from ${plural(r.bounces, 'bounce email')}.`;
+      else if (r.bounces) message = `Found ${plural(r.bounces, 'bounce email')}, but nobody new was set aside.`;
+      else if (r.checked) message = `Checked ${plural(r.checked, 'new email')}. There were no bounces.`;
+      else message = 'There are no new emails in the inbox.';
+      setResult({ ok: true, message });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <section className="card stack" id="bounces" aria-labelledby="bounces-title">
+      <div>
+        <h2 id="bounces-title" className="card-title">Bounce emails</h2>
+        <p className="muted">Some mail servers, Gmail for one, accept a message and only later email back to say an address doesn’t exist. Opios reads those bounce emails in the account’s inbox and sets the contact aside, the same as when an address is refused straight away. Emails are read without being marked as read, moved or deleted.</p>
+      </div>
+      <Switch
+        label="Read bounce emails from the inbox"
+        description="Checks the inbox shortly after Opios starts and every five minutes after that."
+        checked={on}
+        busy={busy === 'switch'}
+        onChange={flip}
+      />
+      {on && !bounces.ready && (
+        <p className="note note-warn">
+          {smtp.provider === 'other'
+            ? 'Enter the inbox (IMAP) server under Email account above and save, so Opios knows where to look.'
+            : `Check that the ${preset.name} account is saved, then save it again if the inbox server is empty.`}
+        </p>
+      )}
+      {bounces.lastCheckedAt && (
+        <p className="field-hint">
+          Last checked {formatDateTime(bounces.lastCheckedAt)}.{bounces.lastSetAside ? ` Set aside ${plural(bounces.lastSetAside, 'address', 'addresses')} then.` : ''}
+        </p>
+      )}
+      {bounces.lastError && <p className="note note-warn">The last check could not read the inbox: {bounces.lastError}</p>}
+      {error && <p className="form-error" role="status" aria-live="polite">{error}</p>}
+      <Result result={result} />
+      <div className="row-gap">
+        <button type="button" className="button" disabled={Boolean(busy) || !on || !bounces.ready} onClick={check}>
+          {busy === 'check' ? 'Checking…' : 'Check the inbox now'}
+        </button>
+      </div>
     </section>
   );
 }
@@ -362,7 +467,8 @@ export default function Settings() {
       <ErrorNote error={data.error} onRetry={data.reload} />
       {!data.data ? <Loading /> : (
         <div className="stack settings">
-          <AccountForm smtp={data.data.smtp} onSaved={(smtp) => data.setData((d) => ({ ...d, smtp }))} />
+          <AccountForm smtp={data.data.smtp} onUpdate={(patch) => data.setData((d) => ({ ...d, ...patch }))} />
+          <BounceSection smtp={data.data.smtp} bounces={data.data.bounces} onUpdate={(patch) => data.setData((d) => ({ ...d, ...patch }))} />
           <DetailsForm general={data.data.general} onSaved={(general) => data.setData((d) => ({ ...d, general }))} />
           <TrackingSection general={data.data.general} onSaved={(general) => data.setData((d) => ({ ...d, general }))} />
           <BrandsSection />

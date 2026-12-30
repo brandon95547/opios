@@ -11,14 +11,14 @@ import { describeError } from './mailer.js';
 import { sendNow, verifyAccount } from './sender.js';
 import { publicBase } from './settings.js';
 
-export function settingsRouter({ settings }) {
+export function settingsRouter({ settings, bounces }) {
   const router = express.Router();
 
-  router.get('/settings', (req, res) => res.json({ smtp: settings.smtpForBrowser(), general: settings.general() }));
+  router.get('/settings', (req, res) => res.json({ smtp: settings.smtpForBrowser(), general: settings.general(), bounces: bounces.status() }));
 
   router.put('/settings/smtp', (req, res) => {
     settings.saveSmtp(settings.cleanSmtp(req.body));
-    res.json({ smtp: settings.smtpForBrowser() });
+    res.json({ smtp: settings.smtpForBrowser(), bounces: bounces.status() });
   });
 
   router.put('/settings/general', (req, res) => res.json({ general: settings.saveGeneral(req.body) }));
@@ -50,6 +50,23 @@ export function settingsRouter({ settings }) {
       fail(502, describeError(err, smtp));
     }
     res.json({ ok: true });
+  });
+
+  // Checks the inbox for bounce emails now, with the saved account, and sets aside the contacts
+  // they name.
+  router.post('/settings/bounces/check', async (req, res) => {
+    const state = bounces.status();
+    if (!state.enabled) fail(400, 'Reading bounce emails is turned off.');
+    if (!state.ready) fail(400, 'Set up the email account and its inbox (IMAP) server first.');
+    const result = await bounces.checkNow();
+    if (result?.error) fail(502, result.error);
+    res.json({
+      ok: true,
+      checked: result?.checked || 0,
+      bounces: result?.bounces || 0,
+      setAside: result?.setAside || 0,
+      status: bounces.status(),
+    });
   });
 
   return router;

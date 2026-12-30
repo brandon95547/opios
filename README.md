@@ -13,7 +13,7 @@ A simple newsletter system. Keep your contacts, design a template, write a messa
   - Links in a sent message are counted: each web link points to Opios first, which counts the click and sends the reader on. The report's **Links** tab shows a count for each link. Only a total for each link is kept, never who clicked, and the same address used twice counts together. Test emails, unsubscribe links, email addresses and links back to Opios aren't counted. Turn counting off in **Settings › Link clicks**; emails then go out with their links as written.
   - A wrong password or a full daily quota pauses sending, with the reason. Fix it, then resume.
   - Failed emails can be sent again.
-  - When the mail server says an address doesn't exist, the contact is set aside (shown as **Bounced**) and gets nothing more, until you correct the address or choose to send to it again. This covers refusals made while sending. A bounce that comes back later as an email, as Gmail's do, isn't read: unsubscribe or correct that contact yourself.
+  - When the mail server says an address doesn't exist, the contact is set aside (shown as **Bounced**) and gets nothing more, until you correct the address or choose to send to it again. This covers refusals made while sending, and bounce emails that come back later (as Gmail's do): Opios reads them from the account's inbox shortly after it starts and every five minutes after that, without marking them as read. Only permanent failures are set aside; a mailbox that is only full or a server that says "try again later" is left alone. Turn reading on or off, and check the inbox by hand, in **Settings › Bounce emails**. For an **Other SMTP server**, enter the inbox (IMAP) server there too. Gmail needs IMAP turned on in Gmail's settings (it is on by default for new accounts).
 - **Personal touches**: `{{first_name}}`, `{{last_name}}`, `{{email}}`, `{{brand_heading}}` and the rest, in the subject, the message or the template. A fallback covers empty names: `{{first_name|there}}`.
 - **Your data**: download every contact as a CSV, or the whole database as one file, from Settings.
 - **One login**: created on the first visit. Your email password is stored encrypted.
@@ -50,6 +50,8 @@ Then open http://127.0.0.1:5340. The first visit asks you to create the login.
 2. Create an App Password at https://myaccount.google.com/apppasswords.
 3. In Opios, go to **Settings › Email account**, choose **Gmail**, and enter the Gmail address and the 16-letter App Password. Do not use your Google password.
 4. Use **Check connection**, then **Send me a test email**.
+
+Gmail also needs IMAP turned on (Gmail settings › Forwarding and POP/IMAP) so Opios can read bounce emails from the inbox. Opios signs in to the inbox with the same address and App Password, and never marks an email as read.
 
 A regular Gmail account sends about 500 emails a day (Google Workspace, 2,000). Keep the sending speed at about 20 a minute. For larger lists, use a sending service (Brevo, Mailgun, Postmark, Amazon SES and others) as an **Other SMTP server**.
 

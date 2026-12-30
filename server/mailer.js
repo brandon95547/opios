@@ -59,14 +59,24 @@ export function isAccountProblem(err) {
   return /5\.4\.5|quota|limit exceeded|rate limit|too many (messages|emails|connections|login)/i.test(err?.response || '');
 }
 
-// The mail server said this address doesn't exist, as it sends to it. Refusals for other reasons
+// Whether a mail server's reply means the address doesn't exist. Refusals for other reasons
 // (spam rules, a full mailbox, a relay that isn't allowed) say nothing about the address.
+// Used both for a refusal while sending (isDeadAddress) and for a bounce email that comes back
+// later (bounces.js).
+export function isDeadReply(status, reply = '') {
+  const text = String(reply || '');
+  const code = status || text.match(/\b[245]\.\d{1,3}\.\d{1,3}\b/)?.[0];
+  if (code) {
+    if (!code.startsWith('5.')) return false;
+    return ['5.1.1', '5.1.2', '5.1.3', '5.1.6', '5.1.10'].includes(code) || (code === '5.2.1' && /disabled/i.test(text));
+  }
+  return /user unknown|unknown (user|recipient)|no such (user|mailbox|recipient|address)|(user|mailbox|recipient|address|account)\b[^.]{0,80}(does not exist|doesn't exist|not found)/i.test(text);
+}
+
+// The mail server said this address doesn't exist, as it sends to it.
 export function isDeadAddress(err) {
   if (err?.command !== 'RCPT TO' || !(err.responseCode >= 500)) return false;
-  const reply = String(err.response || '');
-  const status = reply.match(/\b[245]\.\d{1,3}\.\d{1,3}\b/)?.[0];
-  if (status) return ['5.1.1', '5.1.2', '5.1.3', '5.1.6', '5.1.10'].includes(status) || (status === '5.2.1' && /disabled/i.test(reply));
-  return /user unknown|unknown (user|recipient)|no such (user|mailbox|recipient|address)|(user|mailbox|recipient|address|account)\b[^.]{0,80}(does not exist|doesn't exist|not found)/i.test(reply);
+  return isDeadReply(null, String(err.response || ''));
 }
 
 // What went wrong, in words someone can act on.
