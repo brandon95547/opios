@@ -134,7 +134,7 @@ const ENTITIES = {
   mdash: '—', ndash: '–', hellip: '…', copy: '©', reg: '®', trade: '™', middot: '·', bull: '•', rarr: '→', larr: '←',
   times: '×', deg: '°', euro: '€', pound: '£', zwnj: '', shy: '',
 };
-const decodeEntities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code) => {
+export const decodeEntities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code) => {
   if (code[0] === '#') {
     const n = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
     return Number.isFinite(n) ? String.fromCodePoint(n) : whole;

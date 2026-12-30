@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck, Download } from 'lucide-react';
 import { BASE, api, apiUrl } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { PROVIDERS, SECURITY } from '../../shared/providers.js';
-import { ErrorNote, Loading, PageHeader, useLoad, useToast } from '../ui.jsx';
+import { ErrorNote, Loading, PageHeader, Switch, useLoad, useToast } from '../ui.jsx';
 import { ApiKeysSection, BrandsSection } from './SettingsBrands.jsx';
 
 const BROWSER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -146,9 +146,15 @@ function AccountForm({ smtp, onSaved }) {
   );
 }
 
+// Link counting is saved by its own switch, so this form leaves it out and a save can't undo it.
+const withoutTrackClicks = ({ trackClicks, ...rest }) => rest;
+
 function DetailsForm({ general, onSaved }) {
   const toast = useToast();
-  const [form, setForm] = useState(() => ({ ...general, timeZone: general.timeZone || BROWSER_ZONE }));
+  const [form, setForm] = useState(() => {
+    const details = withoutTrackClicks(general);
+    return { ...details, timeZone: details.timeZone || BROWSER_ZONE };
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -159,8 +165,8 @@ function DetailsForm({ general, onSaved }) {
     setBusy(true);
     setError('');
     try {
-      const { general: saved } = await api.put('/api/settings/general', form);
-      setForm(saved);
+      const { general: saved } = await api.put('/api/settings/general', withoutTrackClicks(form));
+      setForm(withoutTrackClicks(saved));
       onSaved(saved);
       toast('Newsletter details saved.');
     } catch (err) {
@@ -207,6 +213,51 @@ function DetailsForm({ general, onSaved }) {
         {error && <p className="form-error" role="alert">{error}</p>}
         <div><button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
       </form>
+    </section>
+  );
+}
+
+// The off switch for link counting. It saves on its own, outside the details form.
+function TrackingSection({ general, onSaved }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const on = general.trackClicks !== false;
+
+  async function flip(next) {
+    setBusy(true);
+    setError('');
+    onSaved({ ...general, trackClicks: next });
+    try {
+      // Send the saved details, not whatever is half-typed in the form above.
+      const { general: saved } = await api.put('/api/settings/general', { ...general, trackClicks: next });
+      onSaved(saved);
+      toast(next ? 'Link counting turned on.' : 'Link counting turned off.');
+    } catch {
+      onSaved({ ...general, trackClicks: on });
+      setError(`Could not save. Link counting is still ${on ? 'on' : 'off'}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" id="tracking" aria-labelledby="tracking-title">
+      <div>
+        <h2 id="tracking-title" className="card-title">Link clicks</h2>
+        <p className="muted">Changes save as soon as you flip the switch.</p>
+      </div>
+      <Switch
+        label="Count link clicks"
+        description="Count each time someone opens a link in your newsletters, so the report shows which links were used. Only a total for each link is kept, never who clicked it. Test emails aren’t counted."
+        checked={on}
+        busy={busy}
+        onChange={flip}
+      />
+      {error && <p className="form-error" role="status" aria-live="polite">{error}</p>}
+      {on && !general.publicUrl && (
+        <p className="note note-warn">Links can only be counted once the public web address is set in Newsletter details. Until then, newsletters go out with their links as they are.</p>
+      )}
     </section>
   );
 }
@@ -313,6 +364,7 @@ export default function Settings() {
         <div className="stack settings">
           <AccountForm smtp={data.data.smtp} onSaved={(smtp) => data.setData((d) => ({ ...d, smtp }))} />
           <DetailsForm general={data.data.general} onSaved={(general) => data.setData((d) => ({ ...d, general }))} />
+          <TrackingSection general={data.data.general} onSaved={(general) => data.setData((d) => ({ ...d, general }))} />
           <BrandsSection />
           <ApiKeysSection />
           <DataSection />

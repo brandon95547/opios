@@ -447,8 +447,9 @@ test('a message is sent to its list, personalized, with an unsubscribe link and 
     assert.match(toAnn.raw, /^From: Acme News <news@acme\.test>$/m);
     assert.match(toAnn.raw, /^List-Unsubscribe: <https:\/\/news\.acme\.test\/u\/[A-Za-z0-9_-]+>, <mailto:news@acme\.test/m);
     assert.match(toAnn.raw, /^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m);
-    assert.match(toAnn.text, /Hi Ann, <a href="https:\/\/acme\.test\/sale"/);
-    assert.match(toAnn.text, /see the sale \(https:\/\/acme\.test\/sale\)/, 'plain-text part');
+    // Links are counted through Opios (tested in full below); the message still opens the sale.
+    assert.match(toAnn.text, /Hi Ann, <a href="https:\/\/news\.acme\.test\/c\/\d+\/\d+"/);
+    assert.match(toAnn.text, /see the sale \(https:\/\/news\.acme\.test\/c\/\d+\/\d+\)/, 'plain-text part');
     assert.match(toAnn.text, /1 Main St/);
     assert.match(toAnn.text, /<td class="content" style="[^"]*font-family/, 'styles copied onto the tags');
     const toBo = smtp.received.find((m) => m.to[0] === 'bo@example.com');
@@ -808,6 +809,107 @@ test('an address the mail server says doesn’t exist is set aside; other refusa
     assert.ok((await gone()).bounced_at);
     const fixed = await o.call('PUT', `/api/contacts/${contact.id}`, { email: 'found@example.com' });
     assert.equal(fixed.body.bounced_at, null);
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});
+
+test('link clicks: each link is counted when opened, nobody is identified, and the off switch leaves links unchanged', async () => {
+  const smtp = await startSmtp();
+  const o = await startOpios();
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@acme.test' });
+    await o.call('PUT', '/api/settings/general', { publicUrl: 'https://news.acme.test', ratePerMinute: 600 });
+    assert.equal((await o.call('GET', '/api/settings')).body.general.trackClicks, true, 'counting is on unless turned off');
+    await o.call('POST', '/api/contacts', { email: 'ann@example.com', first_name: 'Ann' });
+    await o.call('POST', '/api/contacts', { email: 'bo@example.com', first_name: 'Bo' });
+
+    const body = '<p>Hi {{first_name}}, <a href="https://acme.test/sale?a=1&amp;b=2">see the sale</a>, '
+      + '<a href="https://acme.test/sale?a=1&amp;b=2">the same sale again</a>, <a href="mailto:help@acme.test">write to us</a>, '
+      + '<a href="https://acme.test/about">About us</a>, or <a href="https://acme.test/pic"><img src="https://acme.test/i.png" alt="Product picture" width="10" height="10"></a>.</p>';
+    const draft = (await o.call('POST', '/api/campaigns')).body;
+    await o.call('PUT', `/api/campaigns/${draft.id}`, { subject: 'Hi {{first_name}}', body_html: body });
+    assert.equal((await o.call('POST', `/api/campaigns/${draft.id}/send`)).status, 200);
+    const done = await o.waitUntilSent(draft.id);
+    assert.equal(done.link_tracking, 1);
+    assert.deepEqual(done.links.map(({ url, label, clicks }) => ({ url, label, clicks })), [
+      { url: 'https://acme.test/sale?a=1&b=2', label: 'see the sale', clicks: 0 },
+      { url: 'https://acme.test/about', label: 'About us', clicks: 0 },
+      { url: 'https://acme.test/pic', label: 'Product picture', clicks: 0 },
+    ]);
+    const [sale, about, pic] = done.links;
+    const [ann, bo] = ['ann@example.com', 'bo@example.com'].map((email) => smtp.received.find((m) => m.to[0] === email));
+    const tracked = (link) => `https://news.acme.test/c/${done.id}/${link.id}`;
+
+    // Emails carry Opios's short address for each web link, with no contact or token in it, so
+    // everyone's clicks on a link count together. The same address is the same link row.
+    assert.match(ann.text, new RegExp(`href="${tracked(sale).replace(/[.]/g, '\\.')}"`));
+    assert.match(bo.text, new RegExp(`href="${tracked(sale).replace(/[.]/g, '\\.')}"`));
+    assert.doesNotMatch(ann.text, /href="https:\/\/acme\.test\/sale/);
+    assert.match(ann.text, /href="mailto:help@acme\.test"/, 'email addresses stay as they are');
+    assert.match(ann.text, /href="https:\/\/news\.acme\.test\/u\/[A-Za-z0-9_-]+"/, 'the unsubscribe link is not counted');
+    const sold = ann.text.match(/see the sale \(https:\/\/news\.acme\.test\/c\/\d+\/\d+\)/);
+    assert.ok(sold, 'the plain-text part has the counted link too');
+    assert.doesNotMatch(sold[0], /ann@|example|token/i);
+    assert.match(bo.text, /see the sale \(https:\/\/news\.acme\.test\/c\/\d+\/\d+\)/);
+
+    // Opening a link counts it and sends the reader on to the real address.
+    const click = (link) => o.call('GET', `/c/${done.id}/${link.id}`);
+    const first = await click(sale);
+    assert.equal(first.status, 302);
+    assert.equal(first.headers.get('location'), 'https://acme.test/sale?a=1&b=2');
+    assert.equal(first.headers.get('cache-control'), 'no-store');
+    await click(sale);
+    const head = await fetch(`${o.base}/c/${done.id}/${about.id}`, { method: 'HEAD', redirect: 'manual' });
+    assert.equal(head.status, 302);
+    await click(about);
+    const after = (await o.call('GET', `/api/campaigns/${draft.id}`)).body;
+    assert.deepEqual(after.links.map((l) => l.clicks), [2, 1, 0], 'a HEAD check does not count as a click');
+    assert.equal((await o.call('GET', `/c/${done.id}/999999`)).status, 404);
+    assert.equal((await o.call('GET', `/c/abc/${sale.id}`)).status, 404);
+    assert.equal(pic.clicks, 0);
+
+    // A test email's links aren't counted either.
+    assert.equal((await o.call('POST', '/api/campaigns/test', { to: 'me@acme.test', subject: 'Draft', body_html: '<p><a href="https://acme.test/sale">sale</a></p>' })).status, 200);
+    assert.match(smtp.received.at(-1).text, /href="https:\/\/acme\.test\/sale"/);
+    assert.deepEqual((await o.call('GET', `/api/campaigns/${draft.id}`)).body.links.map((l) => l.clicks), [2, 1, 0]);
+
+    // The off switch: old links still take readers where they point, but no longer count.
+    const rest = (await o.call('GET', '/api/settings')).body.general;
+    await o.call('PUT', '/api/settings/general', { ...rest, trackClicks: false });
+    const old = await click(sale);
+    assert.equal(old.status, 302);
+    assert.equal(old.headers.get('location'), 'https://acme.test/sale?a=1&b=2');
+    assert.deepEqual((await o.call('GET', `/api/campaigns/${draft.id}`)).body.links.map((l) => l.clicks), [2, 1, 0]);
+    // A form that leaves the switch out keeps it off.
+    const { trackClicks, ...withoutSwitch } = rest;
+    await o.call('PUT', '/api/settings/general', withoutSwitch);
+    assert.equal((await o.call('GET', '/api/settings')).body.general.trackClicks, false);
+    const { trackClicks: _left, ...saved } = rest;
+
+    // A message sent with counting off has plain links and says so in its report.
+    const plain = (await o.call('POST', '/api/campaigns')).body;
+    await o.call('PUT', `/api/campaigns/${plain.id}`, { subject: 'Off', body_html: body });
+    await o.call('POST', `/api/campaigns/${plain.id}/send`);
+    const off = await o.waitUntilSent(plain.id);
+    assert.equal(off.link_tracking, 0);
+    assert.deepEqual(off.links, []);
+    const offMail = smtp.received.at(-1);
+    assert.match(offMail.text, /href="https:\/\/acme\.test\/sale\?a=1&amp;b=2"/);
+    assert.match(offMail.text, /see the sale \(https:\/\/acme\.test\/sale\?a=1&b=2\)/);
+    assert.doesNotMatch(offMail.text, /news\.acme\.test\/c\//);
+
+    // Switched back on without a public web address, links are sent unchanged too.
+    await o.call('PUT', '/api/settings/general', { ...saved, trackClicks: true, publicUrl: '' });
+    const nowhere = (await o.call('POST', '/api/campaigns')).body;
+    await o.call('PUT', `/api/campaigns/${nowhere.id}`, { subject: 'No address', body_html: body });
+    await o.call('POST', `/api/campaigns/${nowhere.id}/send`);
+    const untracked = await o.waitUntilSent(nowhere.id);
+    assert.equal(untracked.link_tracking, 0);
+    assert.deepEqual(untracked.links, []);
+    assert.doesNotMatch(smtp.received.at(-1).text, /\/c\//);
   } finally {
     await o.close();
     await smtp.close();

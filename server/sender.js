@@ -2,7 +2,8 @@
 // list never trips the email account's limits. It picks up where it left off after a restart.
 import { now } from './db.js';
 import { createTransport, buildMessage, isAccountProblem, isDeadAddress, describeError } from './mailer.js';
-import { unsubscribeFor } from './settings.js';
+import { linkTrackingOn } from './links.js';
+import { publicBase, unsubscribeFor } from './settings.js';
 
 export function createSender({ db, settings, log = console }) {
   const q = {
@@ -17,7 +18,30 @@ export function createSender({ db, settings, log = console }) {
     setAside: db.prepare('UPDATE contacts SET bounced_at = ?, bounce_reason = ?, updated_at = ? WHERE id = ?'),
     finish: db.prepare("UPDATE campaigns SET status = 'sent', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'sending'"),
     pause: db.prepare("UPDATE campaigns SET status = 'paused', pause_reason = ?, updated_at = ? WHERE id = ? AND status = 'sending'"),
+    findLink: db.prepare('SELECT id, label FROM campaign_links WHERE campaign_id = ? AND url = ?'),
+    addLink: db.prepare('INSERT INTO campaign_links (campaign_id, url, label) VALUES (?, ?, ?)'),
+    setLinkLabel: db.prepare('UPDATE campaign_links SET label = ? WHERE id = ?'),
   };
+
+  // The address a link in this message is sent through, or null when clicks aren't counted. The
+  // same address always gets the same link row, so everyone's clicks add up to one count, with
+  // no contact or token in the address. Links back into Opios itself (unsubscribe, say) stay as
+  // they are.
+  function linkTracker(campaign) {
+    const general = settings.general();
+    if (!linkTrackingOn(general)) return null;
+    const base = publicBase(general.publicUrl);
+    return (url, label) => {
+      if (url === base || url.startsWith(`${base}/`) || url.startsWith(`${base}?`) || url.startsWith(`${base}#`)) return null;
+      const found = q.findLink.get(campaign.id, url);
+      if (found) {
+        if (!found.label && label) q.setLinkLabel.run(label, found.id);
+        return `${base}/c/${campaign.id}/${found.id}`;
+      }
+      const id = Number(q.addLink.run(campaign.id, url, label || '').lastInsertRowid);
+      return `${base}/c/${campaign.id}/${id}`;
+    };
+  }
 
   // An email that was going out when the app stopped may or may not have arrived. It is marked
   // failed, with that said, rather than sent a second time.
@@ -87,6 +111,7 @@ export function createSender({ db, settings, log = console }) {
         message: { subject: campaign.subject, preheader: campaign.preheader, bodyHtml: campaign.body_html, templateHtml: campaign.template_html, updatesHtml: campaign.updates_html, productsHtml: campaign.products_html },
         contact: { email: r.email, first_name: r.first_name, last_name: r.last_name },
         unsubscribe: unsubscribeFor(general, smtp, r.token, brand),
+        trackLink: linkTracker(campaign),
       }));
       q.mark.run('sent', null, now(), r.id);
     } catch (err) {

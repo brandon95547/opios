@@ -1,6 +1,6 @@
 // Pieces every page uses: loading data, messages that pop up, dialogs, headers and badges.
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 
 // Loads data when the page opens (and again on reload()).
 export function useLoad(load, deps = []) {
@@ -160,6 +160,37 @@ export function ErrorNote({ error, onRetry, children }) {
       <span>{error.message || String(error)}</span>
       {onRetry && <button type="button" className="button button-small" onClick={onRetry}>Try again</button>}
       {children}
+    </div>
+  );
+}
+
+// A setting that is on or off and saves the moment it is flipped. The whole row is the target,
+// and `busy` marks a save in progress.
+export function Switch({ label, description, checked, onChange, busy = false }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const descId = `${id}-desc`;
+  const toggle = () => onChange(!checked);
+  return (
+    <div className="switch-row" onClick={toggle}>
+      <div className="switch-copy">
+        <span id={labelId} className="switch-label">{label}</span>
+        {description && <span id={descId} className="switch-desc">{description}</span>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        className="switch"
+        aria-checked={checked}
+        aria-labelledby={labelId}
+        aria-describedby={description ? descId : undefined}
+        aria-busy={busy || undefined}
+        onClick={(e) => { e.stopPropagation(); toggle(); }}
+      >
+        <span className="switch-track">
+          <span className="switch-knob"><Check size={12} strokeWidth={3.25} aria-hidden="true" /></span>
+        </span>
+      </button>
     </div>
   );
 }

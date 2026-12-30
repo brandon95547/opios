@@ -11,6 +11,7 @@ import { now, transaction } from './db.js';
 import { fail, idParam, ids, text } from './http.js';
 import { buildMessage, describeError } from './mailer.js';
 import { sendNow } from './sender.js';
+import { linkTrackingOn } from './links.js';
 import { unsubscribeFor } from './settings.js';
 
 const NEW_BODY = '<p>Hi {{first_name|there}},</p><p></p>';
@@ -157,7 +158,10 @@ export function campaignsRouter({ db, settings, sender }) {
     const recipients = c.status === 'draft' ? [] : db.prepare(
       'SELECT id, email, status, error, sent_at FROM campaign_recipients WHERE campaign_id = ? ORDER BY id',
     ).all(c.id);
-    res.json({ ...c, recipients });
+    const links = c.status === 'draft' ? [] : db.prepare(
+      'SELECT id, url, label, clicks FROM campaign_links WHERE campaign_id = ? ORDER BY id',
+    ).all(c.id);
+    res.json({ ...c, recipients, links });
   });
 
   router.put('/campaigns/:id', (req, res) => {
@@ -223,8 +227,8 @@ export function campaignsRouter({ db, settings, sender }) {
       for (const p of people) add.run(c.id, p.id, p.email);
       const carry = db.prepare('INSERT OR IGNORE INTO campaign_updates (campaign_id, update_id, position) VALUES (?, ?, ?)');
       updates.list.forEach((u, i) => carry.run(c.id, u.id, i));
-      db.prepare("UPDATE campaigns SET status = 'sending', template_html = ?, updates_html = ?, products_html = ?, started_at = ?, updated_at = ? WHERE id = ?")
-        .run(template.html, updates.html, productsFor(db, c.brand_id, template), now(), now(), c.id);
+      db.prepare("UPDATE campaigns SET status = 'sending', template_html = ?, updates_html = ?, products_html = ?, link_tracking = ?, started_at = ?, updated_at = ? WHERE id = ?")
+        .run(template.html, updates.html, productsFor(db, c.brand_id, template), linkTrackingOn(settings.general()) ? 1 : 0, now(), now(), c.id);
     });
     sender.kick();
     res.json(get(c.id));

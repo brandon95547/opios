@@ -14,6 +14,7 @@ import { fitUploadedPictures } from './pictures.js';
 import { campaignsRouter } from './campaigns.js';
 import { settingsRouter, overviewRouter, exportRouter } from './routes.js';
 import { unsubscribeRouter } from './unsubscribe.js';
+import { clicksRouter } from './links.js';
 import { joinRouter } from './join.js';
 
 // Changes come only from Opios's own pages: a request another site's page makes is turned away.
@@ -61,6 +62,7 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   // Everything is served under basePath (such as /opios), so Opios can share a domain.
   const site = express.Router();
   site.use('/u', unsubscribeRouter({ db, settings }));
+  site.use('/c', clicksRouter({ db, settings }));
   site.use('/join', joinRouter({ db, settings, key, log }));
   site.use('/media', mediaFiles(dataDir));
 

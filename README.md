@@ -10,6 +10,7 @@ A simple newsletter system. Keep your contacts, design a template, write a messa
 - **Pictures**: every upload is kept as an email carries it: at most 1200 pixels wide (twice the 600-pixel column, sharp on a phone), as JPEG for a photo and PNG for transparency or a logo's flat colors, never WebP, which Outlook for Windows can't show. A photo loses what the phone wrote into it, such as where it was taken. In a message, a picture is never wider than the column, in Outlook too. Pictures uploaded before this were made 1200 pixels wide once.
 - **Sending**: in the background, one email at a time, at the speed you set. Each email is personalized, has a plain-text version and an unsubscribe link, and carries the List-Unsubscribe headers that put an Unsubscribe button in Gmail and Apple Mail.
   - The report shows who got it and what failed.
+  - Links in a sent message are counted: each web link points to Opios first, which counts the click and sends the reader on. The report's **Links** tab shows a count for each link. Only a total for each link is kept, never who clicked, and the same address used twice counts together. Test emails, unsubscribe links, email addresses and links back to Opios aren't counted. Turn counting off in **Settings › Link clicks**; emails then go out with their links as written.
   - A wrong password or a full daily quota pauses sending, with the reason. Fix it, then resume.
   - Failed emails can be sent again.
   - When the mail server says an address doesn't exist, the contact is set aside (shown as **Bounced**) and gets nothing more, until you correct the address or choose to send to it again. This covers refusals made while sending. A bounce that comes back later as an email, as Gmail's do, isn't read: unsubscribe or correct that contact yourself.
@@ -55,7 +56,7 @@ A regular Gmail account sends about 500 emails a day (Google Workspace, 2,000). 
 ## Before sending to real people
 
 - **Mailing address.** Laws such as CAN-SPAM ask for a postal address in every newsletter. Set it in **Settings › Newsletter details**. The templates show it where they say `{{address}}`.
-- **Unsubscribe links.** These need Opios at a public web address, such as https://news.example.com, set in the same place. Until then, unsubscribe links open an email to you, and you unsubscribe the person by hand in Contacts.
+- **Unsubscribe links.** These need Opios at a public web address, such as https://news.example.com, set in the same place. Until then, unsubscribe links open an email to you, and you unsubscribe the person by hand in Contacts. Link clicks need that address too; without it, links go out as written and aren't counted.
 - **Consent.** Only import people who agreed to get your emails.
 
 ## Putting it online
@@ -116,6 +117,7 @@ Forgot the password? Run `npm run reset-password` in the Opios folder, on the co
 | `server/app.js` | The API routes and the login check |
 | `server/sender.js` | The background sender |
 | `server/unsubscribe.js` | The public unsubscribe pages |
+| `server/links.js` | Counted links: sends readers on to the real address and counts the click |
 | `server/optouts.js` | Remembers who unsubscribed after their contact is deleted |
 | `server/starters.js` | The HTML starter templates (the visual ones are in `shared/design.js`) |
 | `shared/minimal.js` | What the Minimal look draws differently |

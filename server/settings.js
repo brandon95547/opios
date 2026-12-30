@@ -9,7 +9,7 @@ const DEFAULT_SMTP = {
   provider: 'gmail', host: PROVIDERS.gmail.host, port: PROVIDERS.gmail.port, security: PROVIDERS.gmail.security,
   user: '', passSealed: '', fromName: '', fromEmail: '', replyTo: '',
 };
-const DEFAULT_GENERAL = { orgName: '', address: '', publicUrl: '', ratePerMinute: 20, timeZone: '' };
+const DEFAULT_GENERAL = { orgName: '', address: '', publicUrl: '', ratePerMinute: 20, timeZone: '', trackClicks: true };
 
 const validTimeZone = (zone) => {
   try {
@@ -98,12 +98,17 @@ export function createSettings(db, key) {
     if (!Number.isInteger(rate) || rate < 1 || rate > 600) fail(400, 'Sending speed is a whole number from 1 to 600 emails a minute.');
     const timeZone = text(input?.timeZone, 60);
     if (timeZone && !validTimeZone(timeZone)) fail(400, 'That time zone isn’t one Opios knows, such as America/New_York.');
+    // A form that doesn't carry the click-counting switch leaves it as it is.
+    const trackClicks = input?.trackClicks === undefined
+      ? general().trackClicks !== false
+      : input.trackClicks !== false && input.trackClicks !== 'false';
     const value = {
       orgName: oneLine(input?.orgName, 100),
       address: text(input?.address, 500),
       publicUrl: publicUrl.replace(/\/+$/, ''),
       ratePerMinute: rate,
       timeZone,
+      trackClicks,
     };
     write('general', value);
     return value;

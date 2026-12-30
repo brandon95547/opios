@@ -207,6 +207,19 @@ const MIGRATIONS = [
     ALTER TABLE contacts ADD COLUMN bounced_at TEXT;
     ALTER TABLE contacts ADD COLUMN bounce_reason TEXT;
   `),
+  // Links in sent messages, with how many times each has been opened (links.js). link_tracking
+  // records whether a message was sent with its links counted.
+  (db) => db.exec(`
+    CREATE TABLE campaign_links (
+      id INTEGER PRIMARY KEY,
+      campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      url TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      clicks INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (campaign_id, url)
+    );
+    ALTER TABLE campaigns ADD COLUMN link_tracking INTEGER NOT NULL DEFAULT 0;
+  `),
 ];
 
 function migrate(db) {

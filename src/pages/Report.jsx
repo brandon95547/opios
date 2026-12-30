@@ -143,6 +143,7 @@ export default function Report({ message: m, reload }) {
 
       <div className="segmented" role="group" aria-label="Show">
         <button type="button" aria-pressed={tab === 'recipients'} onClick={() => setTab('recipients')}>Recipients</button>
+        <button type="button" aria-pressed={tab === 'links'} onClick={() => { setTab('links'); reload(); }}>Links</button>
         <button type="button" aria-pressed={tab === 'message'} onClick={() => setTab('message')}>Message</button>
       </div>
 
@@ -176,6 +177,38 @@ export default function Report({ message: m, reload }) {
           </table>
           {rows.length > shown && (
             <div className="table-more"><button type="button" className="button" onClick={() => setShown((n) => n + PAGE)}>Show more ({number(rows.length - shown)} left)</button></div>
+          )}
+        </section>
+      ) : tab === 'links' ? (
+        <section className="card card-flush" aria-label="Link clicks">
+          {m.link_tracking === 0 ? (
+            <p className="table-none muted">
+              This message was sent without link counting, so its links went out as they were and there are no clicks to show.{' '}
+              <Link to="/settings#tracking" className="link">Link clicks in Settings</Link>
+            </p>
+          ) : !m.links?.length ? (
+            <p className="table-none muted">This message has no web links to count.</p>
+          ) : (
+            <>
+              <table className="table">
+                <thead><tr><th scope="col">Link</th><th scope="col" className="links-col">Clicks</th></tr></thead>
+                <tbody>
+                  {m.links.map((l) => (
+                    <tr key={l.id}>
+                      <td className="break">
+                        <span className="link-title">{l.label || l.url}</span>
+                        {l.label && <span className="table-sub muted">{l.url}</span>}
+                      </td>
+                      <td className="links-col">{number(l.clicks)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="table-note">
+                Only the number of clicks on each link is kept, not who clicked.
+                {general?.trackClicks === false && ' Link counting is off now, so new clicks aren’t being added.'}
+              </p>
+            </>
           )}
         </section>
       ) : !settings.data ? <Loading /> : (
