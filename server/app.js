@@ -6,6 +6,7 @@ import { loadKey } from './secrets.js';
 import { createAuth } from './auth.js';
 import { createSettings } from './settings.js';
 import { createSender } from './sender.js';
+import { createScheduler } from './scheduler.js';
 import { createBounceChecker } from './bounces.js';
 import { contactsRouter } from './contacts.js';
 import { templatesRouter, recompileBrandTemplates } from './templates.js';
@@ -45,6 +46,7 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   const key = loadKey(dataDir);
   const settings = createSettings(db, key);
   const sender = createSender({ db, settings, log });
+  const scheduler = createScheduler({ db, settings, sender, log });
   const bounces = createBounceChecker({ db, settings, log, firstDelayMs: bounceFirstDelayMs });
   const auth = createAuth(db, { cookiePath: basePath || '/', setupCode, production });
 
@@ -88,18 +90,22 @@ export function createApp({ dataDir, production = false, basePath = '', setupCod
   site.use('/api', api);
   app.use(basePath || '/', site);
 
-  // Picks up any message that was being sent when the app last stopped, and checks the inbox
-  // for bounce emails shortly after starting and then every few minutes.
+  // Picks up any message that was being sent when the app last stopped, sends scheduled ones as
+  // their time comes, and checks the inbox for bounce emails shortly after starting and then every
+  // few minutes.
   sender.kick();
+  scheduler.start();
   bounces.start();
 
   return {
     app,
     db,
     sender,
+    scheduler,
     bounces,
     settings,
     async close() {
+      scheduler.stop();
       await bounces.stop();
       await sender.stop();
       db.close();

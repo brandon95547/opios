@@ -2,7 +2,7 @@
 // who it goes to, with a live preview. Changes are saved as you go.
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronLeft, MailCheck, Send } from 'lucide-react';
+import { CalendarClock, ChevronLeft, MailCheck, Send } from 'lucide-react';
 import { api } from '../api.js';
 import { SAMPLE_CONTACT, renderEmail, renderSubject, templateHasUpdates } from '../../shared/render.js';
 import { renderUpdatesHtml, selectUpdates } from '../../shared/updates.js';
@@ -14,6 +14,7 @@ import Editor from '../components/Editor.jsx';
 import EmailPreview from '../components/EmailPreview.jsx';
 import Recipients, { audienceSize } from '../components/Recipients.jsx';
 import UpdatesPicker from '../components/UpdatesPicker.jsx';
+import ScheduleDialog from '../components/ScheduleDialog.jsx';
 
 const SAVE_LABELS = { saved: 'Saved', unsaved: 'Not saved yet', saving: 'Saving…', error: 'Couldn’t save' };
 
@@ -174,7 +175,8 @@ export default function Compose({ message, onSent }) {
   }
   const accountReady = d.settings.smtp.fromEmail && d.settings.smtp.host && (!d.settings.smtp.user || d.settings.smtp.hasPassword);
 
-  async function openSend() {
+  // Checks the draft is ready, then opens the Send or the Schedule dialog.
+  async function openSend(kind) {
     try {
       await save();
     } catch (err) {
@@ -186,7 +188,7 @@ export default function Compose({ message, onSent }) {
     if (!audienceSize(draft.audience, d.contacts, draft.brand_id)) return toast('Choose who to send it to first.', 'error');
     try {
       const { count } = await api.post('/api/campaigns/audience', { audience: draft.audience, brand_id: draft.brand_id });
-      setDialog({ kind: 'send', count });
+      setDialog({ kind, count });
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -203,13 +205,21 @@ export default function Compose({ message, onSent }) {
     }
   }
 
+  async function schedule(when) {
+    await api.put(`/api/campaigns/${message.id}/schedule`, when);
+    toast('Scheduled.');
+    onSent();
+  }
+
   return (
     <>
       <PageHeader title={draft.subject || 'New message'} back={<Link to="/messages" className="back" aria-label="All messages"><ChevronLeft size={20} /></Link>}>
         <span className={`save-state save-${saveState}`} aria-live="polite">{SAVE_LABELS[saveState]}</span>
         <button type="button" className="button" onClick={() => setDialog({ kind: 'test' })} disabled={!accountReady}><MailCheck size={17} aria-hidden="true" />Send test</button>
-        <button type="button" className="button button-primary" onClick={openSend} disabled={!accountReady}><Send size={17} aria-hidden="true" />Send…</button>
+        <button type="button" className="button" onClick={() => openSend('schedule')} disabled={!accountReady}><CalendarClock size={17} aria-hidden="true" />Schedule…</button>
+        <button type="button" className="button button-primary" onClick={() => openSend('send')} disabled={!accountReady}><Send size={17} aria-hidden="true" />Send…</button>
       </PageHeader>
+      {message.schedule_note && <p className="note note-warn">{message.schedule_note}</p>}
       {!accountReady && (
         <p className="note note-warn">Connect the email account you send from in <Link to="/settings" className="link">Settings</Link> before testing or sending. Your draft is saved meanwhile.</p>
       )}
@@ -291,6 +301,9 @@ export default function Compose({ message, onSent }) {
       {dialog?.kind === 'test' && <TestDialog open onClose={() => setDialog(null)} defaultTo={d.settings.smtp.fromEmail} draft={draft} />}
       {dialog?.kind === 'send' && (
         <SendDialog open onClose={() => setDialog(null)} onSend={send} count={dialog.count} subject={draft.subject} settings={d.settings} brand={brand} />
+      )}
+      {dialog?.kind === 'schedule' && (
+        <ScheduleDialog onClose={() => setDialog(null)} onSchedule={schedule} count={dialog.count} subject={draft.subject} brand={brand} hasUpdates={hasUpdates} timeZone={general?.timeZone} />
       )}
     </>
   );

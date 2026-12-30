@@ -220,6 +220,15 @@ const MIGRATIONS = [
     );
     ALTER TABLE campaigns ADD COLUMN link_tracking INTEGER NOT NULL DEFAULT 0;
   `),
+  // A draft set to go out later (scheduler.js). schedule_at is the next time, empty when it isn't
+  // scheduled; schedule_time is the clock time a weekly one keeps in schedule_zone.
+  (db) => db.exec(`
+    ALTER TABLE campaigns ADD COLUMN schedule_at TEXT;
+    ALTER TABLE campaigns ADD COLUMN schedule_repeat TEXT NOT NULL DEFAULT '';
+    ALTER TABLE campaigns ADD COLUMN schedule_time TEXT NOT NULL DEFAULT '';
+    ALTER TABLE campaigns ADD COLUMN schedule_zone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE campaigns ADD COLUMN schedule_note TEXT;
+  `),
 ];
 
 function migrate(db) {

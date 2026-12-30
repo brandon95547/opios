@@ -915,3 +915,82 @@ test('link clicks: each link is counted when opened, nobody is identified, and t
     await smtp.close();
   }
 });
+
+test('schedule: a draft goes out at its time, weekly sends only what is new, and a late one is skipped', async () => {
+  const smtp = await startSmtp();
+  const o = await startOpios();
+  try {
+    await o.call('POST', '/api/auth/setup', { username: 'me', password: 'long-enough-1' });
+    await o.call('PUT', '/api/settings/smtp', { provider: 'other', host: '127.0.0.1', port: smtp.port, security: 'none', user: 'mailer', pass: 'right-password', fromEmail: 'news@acme.test' });
+    await o.call('PUT', '/api/settings/general', { publicUrl: 'https://news.acme.test', ratePerMinute: 600, timeZone: 'America/New_York' });
+    const brand = (await o.call('POST', '/api/brands', { name: 'Acme' })).body;
+    const product = (await o.call('POST', `/api/brands/${brand.id}/products`, { name: 'App' })).body.products[0];
+    const update = (title) => o.call('POST', '/api/updates', { product_id: product.id, title });
+    await update('First thing');
+    await o.call('POST', '/api/contacts', { email: 'ann@example.com', brand_ids: [brand.id] });
+    await o.call('POST', '/api/templates', { starter: 'updates', brand_id: brand.id });
+
+    const draft = (await o.call('POST', '/api/campaigns', { brand_id: brand.id })).body;
+    await o.call('PUT', `/api/campaigns/${draft.id}`, { subject: 'Weekly news', body_html: '<p>Hi</p>' });
+    const url = `/api/campaigns/${draft.id}/schedule`;
+    const when = { date: '2035-01-07', time: '09:00', repeat: 'weekly', time_zone: 'America/New_York' };
+    assert.equal((await o.call('PUT', url, { ...when, date: '2020-01-05' })).status, 400, 'in the past');
+    assert.equal((await o.call('PUT', url, { ...when, date: 'soon' })).status, 400);
+
+    // The time zone in Settings wins over the browser’s.
+    const scheduled = (await o.call('PUT', url, { ...when, time_zone: 'Europe/Paris' })).body;
+    assert.equal(scheduled.schedule_at, '2035-01-07T14:00:00.000Z');
+    assert.equal(scheduled.status, 'draft');
+    // Locked until cancelled.
+    assert.equal((await o.call('PUT', `/api/campaigns/${draft.id}`, { subject: 'Other' })).status, 409);
+    assert.equal((await o.call('POST', `/api/campaigns/${draft.id}/send`)).status, 409);
+
+    const tick = (at) => o.opios.scheduler.tick(new Date(at));
+    const get = async (id) => (await o.call('GET', `/api/campaigns/${id}`)).body;
+    const all = async () => (await o.call('GET', '/api/campaigns')).body;
+
+    tick('2035-01-07T13:59:00Z');
+    assert.equal((await all()).length, 1, 'not yet');
+    tick('2035-01-07T14:00:10Z');
+    const [first] = (await all()).filter((m) => m.id !== draft.id);
+    assert.equal((await o.waitUntilSent(first.id)).sent, 1);
+    assert.match(smtp.received.at(-1).text, /First thing/);
+    assert.equal((await get(draft.id)).schedule_at, '2035-01-14T14:00:00.000Z');
+
+    // Nothing new: the week is skipped and says so.
+    tick('2035-01-14T14:00:10Z');
+    assert.equal((await all()).length, 2);
+    assert.match((await get(draft.id)).schedule_note, /no new updates/);
+
+    // Opios was off all day: missed, not sent late.
+    await update('Second thing');
+    tick('2035-01-21T23:00:00Z');
+    assert.equal((await all()).length, 2);
+    assert.match((await get(draft.id)).schedule_note, /wasn’t running/);
+
+    tick('2035-01-28T14:00:10Z');
+    const second = (await all()).find((m) => m.id !== draft.id && m.id !== first.id);
+    await o.waitUntilSent(second.id);
+    assert.match(smtp.received.at(-1).text, /Second thing/);
+    assert.doesNotMatch(smtp.received.at(-1).text, /First thing/);
+    assert.equal((await get(draft.id)).schedule_note, null);
+
+    // Cancelled, then scheduled once: the draft itself goes out.
+    assert.equal((await o.call('DELETE', url)).body.schedule_at, null);
+    await o.call('PUT', url, { ...when, repeat: '' });
+    await update('Third thing');
+    tick('2035-01-07T14:00:10Z');
+    const sent = await o.waitUntilSent(draft.id);
+    assert.equal(sent.sent, 1);
+    assert.equal(sent.schedule_at, null);
+    assert.equal((await all()).length, 3);
+
+    // Signed out, neither route answers.
+    for (const method of ['PUT', 'DELETE']) {
+      assert.equal((await fetch(`${o.base}${url}`, { method })).status, 401, method);
+    }
+  } finally {
+    await o.close();
+    await smtp.close();
+  }
+});

@@ -131,6 +131,7 @@ export function Empty({ icon: Icon, title, children, action }) {
 
 const BADGES = {
   draft: ['Draft', 'gray'],
+  scheduled: ['Scheduled', 'blue'],
   sending: ['Sending', 'blue'],
   paused: ['Paused', 'amber'],
   sent: ['Sent', 'green'],

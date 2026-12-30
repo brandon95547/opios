@@ -231,6 +231,9 @@ select {
   appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; padding-right: 34px; overflow: hidden; text-overflow: ellipsis;
   background: var(--surface) var(--select-arrow) no-repeat right 10px center / 16px;
 }
+/* Safari on iOS shrinks a date or time box to its text unless its own look is off. */
+input[type='date'], input[type='time'] { appearance: none; -webkit-appearance: none; min-width: 0; }
+input::-webkit-date-and-time-value { text-align: left; }
 textarea { resize: vertical; line-height: 1.5; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 input[type='checkbox'], input[type='radio'] { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; flex: none; }

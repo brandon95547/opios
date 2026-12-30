@@ -2,16 +2,14 @@
 // contacts by the sender (sender.js).
 import express from 'express';
 import { isEmail, normalizeEmail } from '../shared/email.js';
-import { SAMPLE_CONTACT, templateHasProducts, templateHasUpdates } from '../shared/render.js';
-import { renderUpdatesHtml, selectUpdates } from '../shared/updates.js';
-import { pickProducts, renderProductsHtml } from '../shared/products.js';
-import { productsOptions, updatesOptions } from '../shared/design.js';
-import { getBrand, listBrands, updateCandidates } from './brands.js';
+import { SAMPLE_CONTACT, templateHasUpdates } from '../shared/render.js';
+import { instantAt, wallClock } from '../shared/schedule.js';
+import { getBrand } from './brands.js';
 import { now, transaction } from './db.js';
+import { cleanAudience, productsFor, readyToSend, resolveAudience, startSending, updatesFor } from './delivery.js';
 import { fail, idParam, ids, text } from './http.js';
 import { buildMessage, describeError } from './mailer.js';
 import { sendNow } from './sender.js';
-import { linkTrackingOn } from './links.js';
 import { unsubscribeFor } from './settings.js';
 
 const NEW_BODY = '<p>Hi {{first_name|there}},</p><p></p>';
@@ -26,54 +24,13 @@ const COUNTS = `COUNT(r.id) AS total,
 const RETRYABLE = `status = 'failed' AND NOT EXISTS (SELECT 1 FROM contacts c
   WHERE c.id = campaign_recipients.contact_id AND c.bounced_at IS NOT NULL)`;
 
-// Who a message goes to: everyone subscribed, the subscribed people on some lists, or people
-// picked one by one. A brand's message goes only to people subscribed to that brand.
-export function cleanAudience(a) {
-  const type = ['all', 'lists', 'contacts'].includes(a?.type) ? a.type : 'all';
-  return { type, listIds: type === 'lists' ? ids(a.listIds) : [], contactIds: type === 'contacts' ? ids(a.contactIds) : [] };
-}
-
-export function resolveAudience(db, audience, brandId = null) {
-  const a = cleanAudience(audience);
-  const subscribed = `c.status = 'subscribed' AND c.bounced_at IS NULL AND (:brand IS NULL OR EXISTS (SELECT 1 FROM subscriptions s
-    WHERE s.contact_id = c.id AND s.brand_id = :brand AND s.status = 'subscribed'))`;
-  const brand = brandId || null;
-  if (a.type === 'all') return db.prepare(`SELECT c.id, c.email FROM contacts c WHERE ${subscribed} ORDER BY c.id`).all({ brand });
-  if (a.type === 'lists') {
-    return db.prepare(`SELECT DISTINCT c.id, c.email FROM contacts c JOIN contact_lists cl ON cl.contact_id = c.id
-      WHERE ${subscribed} AND cl.list_id IN (SELECT value FROM json_each(:ids)) ORDER BY c.id`).all({ brand, ids: JSON.stringify(a.listIds) });
-  }
-  return db.prepare(`SELECT c.id, c.email FROM contacts c WHERE ${subscribed} AND c.id IN (SELECT value FROM json_each(:ids)) ORDER BY c.id`)
-    .all({ brand, ids: JSON.stringify(a.contactIds) });
-}
-
-// The updates a message carries, and their HTML, for its brand and template: the newest ones no
-// earlier newsletter of the brand carried (automatic), or the ones chosen, in order.
-export function updatesFor(db, { brandId, mode, ids: chosen }, template, general) {
-  if (!brandId || !templateHasUpdates(template?.html)) return { list: [], html: '' };
-  const brand = getBrand(db, brandId);
-  const options = updatesOptions(template.design ? JSON.parse(template.design) : null, brand);
-  const list = selectUpdates(updateCandidates(db, brandId), { mode, ids: chosen, limit: options.limit });
-  return { list, html: renderUpdatesHtml(list, { ...options, timeZone: general.timeZone }) };
-}
-
-// The brand's products as the template's Products block shows them.
-export function productsFor(db, brandId, template) {
-  if (!brandId || !templateHasProducts(template?.html)) return '';
-  const brand = listBrands(db).find((b) => b.id === brandId);
-  const options = productsOptions(template.design ? JSON.parse(template.design) : null, brand);
-  return renderProductsHtml(pickProducts(brand?.products || [], options.productIds), options);
-}
-
 const cleanIds = (value) => ids(value).slice(0, 50);
-
-const hasWords = (html) => /<img\b/i.test(html) || String(html).replace(/<[^>]+>/g, '').replace(/&nbsp;|\s/g, '') !== '';
 
 export function campaignsRouter({ db, settings, sender }) {
   const router = express.Router();
 
   const list = () => db.prepare(`
-    SELECT c.id, c.subject, c.status, c.template_id, c.brand_id, c.pause_reason, c.created_at, c.updated_at, c.started_at, c.finished_at,
+    SELECT c.id, c.subject, c.status, c.template_id, c.brand_id, c.pause_reason, c.schedule_at, c.schedule_repeat, c.schedule_zone, c.schedule_note, c.created_at, c.updated_at, c.started_at, c.finished_at,
       t.name AS template_name, b.name AS brand_name, ${COUNTS}
     FROM campaigns c LEFT JOIN templates t ON t.id = c.template_id LEFT JOIN brands b ON b.id = c.brand_id
     LEFT JOIN campaign_recipients r ON r.campaign_id = c.id
@@ -98,6 +55,11 @@ export function campaignsRouter({ db, settings, sender }) {
   const draft = (id) => {
     const c = get(id);
     if (c.status !== 'draft') fail(409, 'This message has been sent, so it can’t be changed. Duplicate it to send it again.');
+    return c;
+  };
+  const unscheduled = (id) => {
+    const c = draft(id);
+    if (c.schedule_at) fail(409, 'This message is scheduled. Cancel the schedule first.');
     return c;
   };
 
@@ -165,7 +127,7 @@ export function campaignsRouter({ db, settings, sender }) {
   });
 
   router.put('/campaigns/:id', (req, res) => {
-    const c = draft(idParam(req));
+    const c = unscheduled(idParam(req));
     const b = req.body || {};
     const templateId = b.template_id == null ? c.template_id : Number(b.template_id) || null;
     if (templateId && !db.prepare('SELECT 1 FROM templates WHERE id = ?').get(templateId)) fail(404, 'That template no longer exists.');
@@ -211,26 +173,35 @@ export function campaignsRouter({ db, settings, sender }) {
   });
 
   router.post('/campaigns/:id/send', (req, res) => {
-    const c = draft(idParam(req));
-    if (!c.subject.trim()) fail(400, 'Give the message a subject.');
-    if (!hasWords(c.body_html)) fail(400, 'The message is empty.');
-    const template = c.template_id && db.prepare('SELECT html, design FROM templates WHERE id = ?').get(c.template_id);
-    if (!template) fail(400, 'Choose a template for this message.');
-    if (!c.brand_id && db.prepare('SELECT 1 FROM brands').get()) fail(400, 'Choose the brand this message is from.');
-    if (!settings.smtpReady()) fail(400, 'Set up the email account in Settings first.');
-    const people = resolveAudience(db, c.audience, c.brand_id);
-    if (!people.length) fail(400, 'No subscribed contacts match the recipients you chose.');
-    // The updates are fixed now, like the template: what the report shows is what went out.
-    const updates = updatesFor(db, { brandId: c.brand_id, mode: c.updates_mode, ids: c.update_ids }, template, settings.general());
-    transaction(db, () => {
-      const add = db.prepare('INSERT OR IGNORE INTO campaign_recipients (campaign_id, contact_id, email) VALUES (?, ?, ?)');
-      for (const p of people) add.run(c.id, p.id, p.email);
-      const carry = db.prepare('INSERT OR IGNORE INTO campaign_updates (campaign_id, update_id, position) VALUES (?, ?, ?)');
-      updates.list.forEach((u, i) => carry.run(c.id, u.id, i));
-      db.prepare("UPDATE campaigns SET status = 'sending', template_html = ?, updates_html = ?, products_html = ?, link_tracking = ?, started_at = ?, updated_at = ? WHERE id = ?")
-        .run(template.html, updates.html, productsFor(db, c.brand_id, template), linkTrackingOn(settings.general()) ? 1 : 0, now(), now(), c.id);
-    });
+    const c = unscheduled(idParam(req));
+    transaction(db, () => startSending(db, settings, c, readyToSend(db, settings, c)));
     sender.kick();
+    res.json(get(c.id));
+  });
+
+  // Sends a draft later: once, or every week at the same day and clock time (scheduler.js). The
+  // time zone is the one in Settings, or else the browser's.
+  router.put('/campaigns/:id/schedule', (req, res) => {
+    const c = unscheduled(idParam(req));
+    const { date, time, repeat } = req.body || {};
+    const zone = settings.general().timeZone || text(req.body?.time_zone, 60) || 'UTC';
+    let at = null;
+    try {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) at = instantAt(date, time, zone);
+    } catch { /* not a real day, or not a time zone */ }
+    if (!at || wallClock(at, zone).date !== date) fail(400, 'Choose the day and time to send it.');
+    if (at <= new Date()) fail(400, 'Choose a time that hasn’t passed.');
+    const weekly = repeat === 'weekly';
+    const { template } = readyToSend(db, settings, c);
+    if (weekly && !templateHasUpdates(template.html)) fail(400, 'A weekly message sends each week’s new updates, so its template needs a place for them.');
+    db.prepare('UPDATE campaigns SET schedule_at = ?, schedule_repeat = ?, schedule_time = ?, schedule_zone = ?, schedule_note = NULL, updated_at = ? WHERE id = ?')
+      .run(at.toISOString(), weekly ? 'weekly' : '', time, zone, now(), c.id);
+    res.json(get(c.id));
+  });
+
+  router.delete('/campaigns/:id/schedule', (req, res) => {
+    const c = draft(idParam(req));
+    db.prepare('UPDATE campaigns SET schedule_at = NULL, schedule_note = NULL, updated_at = ? WHERE id = ?').run(now(), c.id);
     res.json(get(c.id));
   });
 

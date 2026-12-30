@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Copy, Mail, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
+import { formatWhen } from '../../shared/schedule.js';
 import { Badge, Empty, ErrorNote, Loading, PageHeader, formatDateTime, number, useConfirm, useLoad, useToast } from '../ui.jsx';
 
 // Starts a draft and opens it.
@@ -23,8 +24,12 @@ export function useNewMessage() {
   return [busy, start];
 }
 
+// A draft with a time set reads as scheduled.
+export const shownStatus = (m) => (m.status === 'draft' && m.schedule_at ? 'scheduled' : m.status);
+
 export function progressText(m) {
-  if (m.status === 'draft') return 'Not sent yet';
+  if (m.status === 'draft' && m.schedule_at) return `${m.schedule_repeat === 'weekly' ? 'Weekly, next' : 'Goes out'} ${formatWhen(m.schedule_at, m.schedule_zone)}`;
+  if (m.status === 'draft') return m.schedule_note || 'Not sent yet';
   if (m.status === 'sending' || m.status === 'paused') return `${number(m.sent)} of ${number(m.total)} sent`;
   const failed = m.failed ? ` · ${number(m.failed)} failed` : '';
   return `Sent to ${number(m.sent)}${failed}`;
@@ -56,7 +61,7 @@ export default function Messages() {
   async function remove(m) {
     const yes = await confirm({
       title: 'Delete this message?',
-      message: m.status === 'draft' ? `“${m.subject || 'Untitled draft'}” will be deleted.` : `“${m.subject}” and its sending report will be deleted. The emails already sent stay sent.`,
+      message: m.status === 'draft' && m.schedule_at ? `“${m.subject}” will be deleted, and it won’t be sent as scheduled.` : m.status === 'draft' ? `“${m.subject || 'Untitled draft'}” will be deleted.` : `“${m.subject}” and its sending report will be deleted. The emails already sent stay sent.`,
       confirm: 'Delete',
       danger: true,
     });
@@ -91,7 +96,7 @@ export default function Messages() {
                     <Link to={`/messages/${m.id}`} className="table-title">{m.subject || 'Untitled draft'}</Link>
                     <span className="muted table-sub">{[m.brand_name, m.template_name || 'No template'].filter(Boolean).join(' · ')}</span>
                   </td>
-                  <td><Badge status={m.status} /></td>
+                  <td><Badge status={shownStatus(m)} /></td>
                   <td className="hide-small">{progressText(m)}</td>
                   <td className="hide-small nowrap">{formatDateTime(m.started_at || m.updated_at)}</td>
                   <td className="table-actions">

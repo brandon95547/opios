@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { CircleCheck, Mail, Plus } from 'lucide-react';
 import { api } from '../api.js';
 import { Badge, ErrorNote, Loading, PageHeader, formatDate, number, plural, useLoad } from '../ui.jsx';
-import { useNewMessage } from './Messages.jsx';
+import { useNewMessage, progressText, shownStatus } from './Messages.jsx';
 
 const STEPS = [
   { key: 'account', title: 'Connect the email account you send from', detail: 'Gmail, or any SMTP account.', to: '/settings' },
@@ -71,9 +71,9 @@ export default function Overview() {
                   <Mail size={18} aria-hidden="true" className="row-icon" />
                   <span className="row-main">
                     <span className="row-title">{m.subject || 'Untitled draft'}</span>
-                    <span className="muted">{m.status === 'draft' ? `Edited ${formatDate(m.updated_at)}` : `${plural(m.sent, 'email')} sent · ${formatDate(m.started_at)}`}</span>
+                    <span className="muted">{m.status === 'draft' && m.schedule_at ? progressText(m) : m.status === 'draft' ? `Edited ${formatDate(m.updated_at)}` : `${plural(m.sent, 'email')} sent · ${formatDate(m.started_at)}`}</span>
                   </span>
-                  <Badge status={m.status} />
+                  <Badge status={shownStatus(m)} />
                 </Link>
               </li>
             ))}
