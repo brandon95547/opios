@@ -2,7 +2,7 @@
 // optionally {{updates}} for product updates. Two kinds: HTML written by hand, and visual ones
 // built from blocks (design), compiled to HTML with MJML whenever they're saved.
 import express from 'express';
-import { STARTER_TEMPLATES } from './starters.js';
+import { TEMPLATE_STARTERS } from './starters.js';
 import { STARTER_DESIGNS, designProblem, normalizeDesign } from '../shared/design.js';
 import { now } from './db.js';
 import { fail, idParam, text } from './http.js';
@@ -52,7 +52,7 @@ export function templatesRouter({ db }) {
     const visual = await Promise.all(Object.entries(STARTER_DESIGNS).map(async ([key, s]) => ({
       key, name: s.name, kind: 'blocks', html: await compileDesign(s.design, null),
     })));
-    res.json([...visual, ...STARTER_TEMPLATES.map((t) => ({ ...t, kind: 'html' }))]);
+    res.json([...visual, ...TEMPLATE_STARTERS.map((t) => ({ ...t, kind: 'html' }))]);
   });
 
   // A new template, from a starter or as a copy of another.
@@ -66,7 +66,7 @@ export function templatesRouter({ db }) {
       const fallback = req.body.starter === 'updates' && brand ? `${brand.name} updates` : s.name;
       t = { name: text(req.body.name, 100) || fallback, kind: 'blocks', design, html, brand_id: brandId };
     } else if (req.body?.starter) {
-      const starter = STARTER_TEMPLATES.find((x) => x.key === req.body.starter) || fail(404, 'No such starter.');
+      const starter = TEMPLATE_STARTERS.find((x) => x.key === req.body.starter) || fail(404, 'No such starter.');
       t = { name: nameOf(req.body.name || starter.name), kind: 'html', design: null, html: starter.html, brand_id: brandId };
     } else if (req.body?.copy_of) {
       const original = one(Number(req.body.copy_of)) || fail(404, 'That template no longer exists.');

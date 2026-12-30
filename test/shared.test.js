@@ -178,6 +178,80 @@ test('the Dark template: the Minimal look, products two to a row, and the roadma
   assert.equal(normalizeDesign({ settings: {} }).settings.look, 'classic', 'templates saved before looks stay Classic');
 });
 
+test('the Phansora and Skylanex templates: their brand on top, the message and news inside, and the donate line once at the end', async () => {
+  const { default: juice } = await import('juice');
+  const { BRAND_TEMPLATES } = await import('../server/starters.js');
+  const { updatesOptions } = await import('../shared/design.js');
+  const { renderUpdatesHtml } = await import('../shared/updates.js');
+  // The donate line (Workflows.md): its words, once, with the link going to the donate page.
+  const ASK = 'If this was worth your time, you can support the work:';
+  const DONATE = `${ASK} https://www.phansora.com/donate`;
+  const brands = {
+    phansora: { id: 1, name: 'Phansora', heading: 'Phansora Updates', website: 'https://www.phansora.com/', color: '#2f6fed' },
+    skylanex: { id: 2, name: 'Skylanex', heading: 'Skylanex Updates', website: 'https://www.skylanex.com', color: '#2f6fed' },
+  };
+  const updates = [{ id: 1, kind: 'new', title: 'Spine templates', body: 'Five layouts for every frame.', link: 'https://www.phansora.com/talari', product_name: 'Talari', happened_at: '2026-12-20T12:00:00Z' }];
+  assert.deepEqual(BRAND_TEMPLATES.map((t) => t.key), ['phansora', 'phansora-note', 'skylanex', 'skylanex-note']);
+
+  for (const starter of BRAND_TEMPLATES) {
+    const name = starter.name;
+    const brand = starter.key.startsWith('phansora') ? brands.phansora : brands.skylanex;
+    const withUpdates = !starter.key.endsWith('-note');
+    assert.match(starter.html, /\{\{\s*content\s*\}\}/, `${name}: a place for the message`);
+    assert.equal(starter.html.includes('{{updates}}'), withUpdates, `${name}: the news belongs in the full ones only`);
+
+    const render = (list) => juice(renderEmail({
+      templateHtml: starter.html,
+      bodyHtml: '<p>Hi {{first_name|there}},</p><h2>This month</h2><p>The news.</p>',
+      updatesHtml: withUpdates ? renderUpdatesHtml(list, updatesOptions(null, brand)) : '',
+      subject: 'December news', preheader: 'What’s new this month',
+      contact: { first_name: 'Ann', email: 'ann@example.com' },
+      general: { address: '2106 McCraw Road, Mooresboro, NC 28114' },
+      brand, unsubscribeUrl: 'https://www.skylanex.com/opios/u/abc?b=1',
+    }), { preserveImportant: true });
+    const html = render(updates);
+    const text = htmlToText(html);
+
+    assert.ok(Buffer.byteLength(html) < 102 * 1024, `${name}: under Gmail’s 102 KB clipping limit (${Math.round(Buffer.byteLength(html) / 1024)} KB)`);
+    assert.match(html, /<meta name="viewport"/);
+    assert.match(html, /max-width: ?600px/, `${name}: 600 pixels wide`);
+    assert.match(html, /role="presentation"/, `${name}: layout tables marked as such`);
+    assert.doesNotMatch(html, /<script|display:\s*(flex|grid)|position:\s*(absolute|fixed)/i, `${name}: no scripts, flexbox, grid or positioning`);
+    assert.doesNotMatch(html, /<img\b/i, `${name}: no pictures that can fail to load`);
+    for (const [, href] of html.matchAll(/\shref="([^"]*)"/g)) assert.match(href, /^(https:\/\/|mailto:)/, `${name}: a link that works from an inbox: ${href}`);
+    assert.doesNotMatch(html, /\{\{[a-z_]+\}\}/, `${name}: every tag filled`);
+
+    assert.match(html, new RegExp(`<title>December news</title>`));
+    assert.match(html, new RegExp(brand.name), `${name}: its own name on top`);
+    assert.match(html, new RegExp(brand.heading), `${name}: the brand heading filled in`);
+    assert.match(html, new RegExp(`href="${brand.website.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), `${name}: the name links to the site`);
+    assert.match(html, /Hi Ann,/);
+    assert.match(html, /<h2[^>]*>This month<\/h2>/, `${name}: the message’s headings styled`);
+    assert.match(html, /2106 McCraw Road, Mooresboro, NC 28114/, `${name}: the mailing address in the footer`);
+    assert.match(html, /href="https:\/\/www\.skylanex\.com\/opios\/u\/abc\?b=1"/, `${name}: the unsubscribe link`);
+    if (withUpdates) {
+      assert.match(html, /Spine templates/, `${name}: the news in place`);
+      assert.match(text, /Five layouts for every frame/, `${name}: the news in the plain-text version`);
+      assert.ok(html.indexOf('Spine templates') < html.indexOf(ASK), `${name}: the donate line comes after the news`);
+    } else {
+      assert.doesNotMatch(html, /Spine templates/, `${name}: no news section`);
+    }
+
+    assert.equal(html.split(ASK).length - 1, 1, `${name}: the donate line exactly once`);
+    assert.equal((html.match(/href="https:\/\/www\.phansora\.com\/donate"/g) || []).length, 1, `${name}: its link going to the donate page`);
+    assert.ok(text.includes(DONATE), `${name}: the donate line in the plain-text version`);
+    assert.equal(text.split(ASK).length - 1, 1, `${name}: once in the plain-text version too`);
+    assert.doesNotMatch(html + text, /charity|nonprofit|non-profit|tax[- ]deductible/i, `${name}: never called a charity`);
+    assert.ok(html.indexOf(ASK) < html.indexOf('Unsubscribe'), `${name}: before the footer`);
+
+    if (withUpdates) {
+      const empty = render([]);
+      assert.doesNotMatch(empty, />What’s new</, `${name}: no heading or gap for news when there is none`);
+      assert.equal(empty.split(ASK).length - 1, 1, `${name}: still the donate line once without news`);
+    }
+  }
+});
+
 test('every block of a design has an id of its own, whatever was sent', async () => {
   const { normalizeDesign } = await import('../shared/design.js');
   const { blocks } = normalizeDesign({ blocks: [{ type: 'text', id: 'same1' }, { type: 'text', id: 'same1' }, { type: 'text' }, { type: 'text', id: undefined }] });
