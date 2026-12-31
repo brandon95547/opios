@@ -45,35 +45,92 @@ export function ToastProvider({ children }) {
   );
 }
 
-export function Dialog({ open, onClose, title, children, wide = false }) {
+// sheet makes it a bottom sheet on a phone: it slides up from the bottom edge and its body scrolls.
+export function Dialog({ open, onClose, title, children, wide = false, sheet = false }) {
   const ref = useRef(null);
+  const drag = useRef(null);
+  const spring = useRef(null);
   const titleId = useId();
   useEffect(() => {
     if (!open) return undefined;
     const d = ref.current;
     const opener = document.activeElement;
+    clearTimeout(spring.current);
+    d.style.transform = '';
+    d.style.transition = '';
     d.showModal();
     // The dialog opens after its fields mount, so focus goes in here: to the field marked for
-    // it, or else the first one (not the close button).
-    (d.querySelector('[data-autofocus]') || d.querySelector('.dialog-body input, .dialog-body select, .dialog-body textarea'))?.focus();
+    // it, or else the first one (not the close button). A sheet focuses itself instead, so the
+    // title is read first and the phone’s keyboard stays down until a field is tapped.
+    if (sheet) d.focus({ preventScroll: true });
+    else (d.querySelector('[data-autofocus]') || d.querySelector('.dialog-body input, .dialog-body select, .dialog-body textarea'))?.focus();
     // Most dialogs are taken off the page rather than closed, which drops the focus, so it is
     // put back here on what opened them.
     return () => {
+      clearTimeout(spring.current);
+      d.style.transform = '';
+      d.style.transition = '';
       d.close();
       if (opener?.isConnected) opener.focus();
     };
   }, [open]);
+  const classes = ['dialog', wide && 'dialog-wide', sheet && 'sheet'].filter(Boolean).join(' ');
+  // A sheet can also be pushed down by its header and let go: past a short distance it closes,
+  // otherwise it springs back. The close button is left alone so a tap still closes it.
+  const settle = () => {
+    if (ref.current) { ref.current.style.transform = ''; ref.current.style.transition = ''; }
+  };
+  const onHeadDown = (e) => {
+    if (e.target.closest('button') || e.button > 0) return;
+    clearTimeout(spring.current);
+    spring.current = null;
+    drag.current = { id: e.pointerId, y: e.clientY, dy: 0 };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    ref.current.style.transition = 'none';
+  };
+  const onHeadMove = (e) => {
+    if (drag.current?.id !== e.pointerId) return;
+    drag.current.dy = Math.max(0, e.clientY - drag.current.y);
+    ref.current.style.transform = `translateY(${drag.current.dy}px)`;
+  };
+  const onHeadUp = (e) => {
+    const g = drag.current;
+    if (g?.id !== e.pointerId) return;
+    drag.current = null;
+    const d = ref.current;
+    if (!d) return;
+    if (g.dy > 80) {
+      settle();
+      onClose();
+      return;
+    }
+    d.style.transition = 'transform 180ms ease';
+    d.style.transform = 'translateY(0)';
+    spring.current = setTimeout(settle, 220);
+  };
+  const onHeadCancel = (e) => {
+    if (drag.current?.id !== e.pointerId) return;
+    drag.current = null;
+    settle();
+  };
   return (
     <dialog
       ref={ref}
-      className={wide ? 'dialog dialog-wide' : 'dialog'}
+      className={classes}
+      tabIndex={sheet ? -1 : undefined}
       aria-labelledby={titleId}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onCancel={(e) => { e.preventDefault(); if (e.target === ref.current) onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
     >
       {open && (
         <div className="dialog-body">
-          <div className="dialog-head">
+          <div
+            className="dialog-head"
+            onPointerDown={sheet ? onHeadDown : undefined}
+            onPointerMove={sheet ? onHeadMove : undefined}
+            onPointerUp={sheet ? onHeadUp : undefined}
+            onPointerCancel={sheet ? onHeadCancel : undefined}
+          >
             <h2 id={titleId}>{title}</h2>
             <button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button>
           </div>

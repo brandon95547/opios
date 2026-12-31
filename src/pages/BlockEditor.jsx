@@ -22,6 +22,20 @@ const ADDABLE = ['text', 'image', 'button', 'section', 'updates', 'products', 'c
 const TEXT_INPUT = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
 const isTextEntry = (el) => Boolean(el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_INPUT.has(el.type))));
 
+// A phone: the widths where the stylesheet treats the screen as one, or a phone held sideways.
+// There a block’s settings open as a sheet over the page instead of far below the block list.
+const PHONE = '(max-width: 700px), (max-height: 500px) and (pointer: coarse)';
+function usePhone() {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = window.matchMedia(PHONE);
+    const update = () => setPhone(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return phone;
+}
+
 const summary = (b) => {
   const plain = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   switch (b.type) {
@@ -99,6 +113,8 @@ export default function BlockEditor({ template, brands, general }) {
   const { doc, selected, canUndo, canRedo, change, select, replace, undo, redo } = useHistory(initial.doc, initial.selected);
   const { name, brandId, design } = doc;
   const [saved, setSaved] = useState(() => JSON.stringify(initial.doc));
+  const phone = usePhone();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [tab, setTab] = useState('blocks');
   const [view, setView] = useState('edit');
   const [size, setSize] = useState('desktop');
@@ -111,6 +127,9 @@ export default function BlockEditor({ template, brands, general }) {
   const dirty = JSON.stringify(doc) !== saved;
   const problem = designProblem(design);
   const block = design.blocks.find((b) => b.id === selected);
+
+  // A wider window shows the settings inside the page, so the sheet is no longer needed.
+  useEffect(() => { if (!phone) setSheetOpen(false); }, [phone]);
 
   // MJML for the browser is large, so it loads with this page only.
   useEffect(() => {
@@ -197,6 +216,12 @@ export default function BlockEditor({ template, brands, general }) {
       blocks.splice(i < 0 ? blocks.length : i + 1, 0, b);
       return { ...d, blocks };
     }, { select: b.id });
+    if (phone) setSheetOpen(true);
+  };
+  // Choosing a block opens its settings: in the page on a computer, in a sheet on a phone.
+  const pick = (id) => {
+    select(id);
+    if (phone) setSheetOpen(true);
   };
   const duplicate = (id) => {
     const original = design.blocks.find((b) => b.id === id);
@@ -305,7 +330,7 @@ export default function BlockEditor({ template, brands, general }) {
                 <ol className="block-list" aria-label="Blocks, top to bottom">
                   {blocksList.map((b, i) => (
                     <li key={b.id} className={b.id === selected ? 'block-row block-on' : 'block-row'}>
-                      <button type="button" className="block-pick" onClick={() => select(b.id)} aria-current={b.id === selected ? 'true' : undefined}>
+                      <button type="button" className="block-pick" onClick={() => pick(b.id)} aria-current={b.id === selected ? 'true' : undefined} aria-haspopup={phone ? 'dialog' : undefined} aria-expanded={phone && b.id === selected ? sheetOpen : undefined}>
                         <span className="block-type">{BLOCK_TYPES[b.type]}</span>
                         <span className="block-summary muted">{summary(b)}</span>
                       </button>
@@ -325,7 +350,7 @@ export default function BlockEditor({ template, brands, general }) {
                     {ADDABLE.map((t) => <option key={t} value={t}>{BLOCK_TYPES[t]}</option>)}
                   </select>
                 </label>
-                {block && (
+                {block && !phone && (
                   <div className="block-settings">
                     <h2 className="card-title">{BLOCK_TYPES[block.type]}</h2>
                     <BlockSettings look={design.settings.look} key={block.id} block={block} onChange={updateBlock} brand={brand} />
@@ -342,10 +367,17 @@ export default function BlockEditor({ template, brands, general }) {
               <span className="muted preview-note">Click a block to change it</span>
               <SizeToggle size={size} onChange={setSize} />
             </div>
-            {html ? <BlockPreview html={html} selected={selected} onSelect={(id) => { select(id); setTab('blocks'); }} onKey={onHistoryKey} size={size} /> : <div className="loading">Drawing the email…</div>}
+            {html ? <BlockPreview html={html} selected={selected} onSelect={(id) => { pick(id); setTab('blocks'); }} onKey={onHistoryKey} size={size} /> : <div className="loading">Drawing the email…</div>}
           </div>
         </div>
       </div>
+      {phone && block && (
+        <Dialog open={sheetOpen} onClose={() => setSheetOpen(false)} title={BLOCK_TYPES[block.type]} sheet>
+          <div className="sheet-body stack">
+            <BlockSettings look={design.settings.look} key={block.id} block={block} onChange={updateBlock} brand={brand} />
+          </div>
+        </Dialog>
+      )}
       <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()} title="Leave without saving?">
         <p className="dialog-text">Your changes to this template haven’t been saved.</p>
         <div className="dialog-actions">
