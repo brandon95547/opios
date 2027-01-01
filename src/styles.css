@@ -535,9 +535,11 @@ details.card[open] .field { margin-bottom: 12px; }
 }
 .dialog.sheet[open] { display: flex; flex-direction: column; }
 .dialog.sheet::backdrop { background: rgba(10, 14, 22, 0.45); animation: sheet-fade 280ms ease; }
-.dialog.sheet .dialog-body { flex: 1; min-height: 0; padding: 0; gap: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* flex-basis auto, not 0: Safari collapses a 0-basis child of a dialog whose height is auto (a sheet
+   has no set height, only a maximum). The body takes its content's height and shrinks to the cap. */
+.dialog.sheet .dialog-body { flex: 0 1 auto; min-height: 0; padding: 0; gap: 0; overflow-y: auto; overscroll-behavior: contain; }
 .dialog.sheet .dialog-head {
-  position: sticky; top: 0; z-index: 1; min-height: 56px;
+  flex: none; position: sticky; top: 0; z-index: 1; min-height: 56px;
   margin: 0; padding: 8px 8px 8px 16px;
   background: var(--surface); border-bottom: 1px solid var(--border);
   touch-action: none; user-select: none;

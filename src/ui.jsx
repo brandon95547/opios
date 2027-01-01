@@ -46,10 +46,14 @@ export function ToastProvider({ children }) {
 }
 
 // sheet makes it a bottom sheet on a phone: it slides up from the bottom edge and its body scrolls.
-export function Dialog({ open, onClose, title, children, wide = false, sheet = false }) {
+// returnFocus, when given, finds the element to put the focus back on as the dialog closes: Safari
+// does not focus a button that was tapped, so the active element at open time may be the page.
+export function Dialog({ open, onClose, title, children, wide = false, sheet = false, returnFocus = null }) {
   const ref = useRef(null);
   const drag = useRef(null);
   const spring = useRef(null);
+  const returnRef = useRef(returnFocus);
+  returnRef.current = returnFocus;
   const titleId = useId();
   useEffect(() => {
     if (!open) return undefined;
@@ -71,9 +75,21 @@ export function Dialog({ open, onClose, title, children, wide = false, sheet = f
       d.style.transform = '';
       d.style.transition = '';
       d.close();
-      if (opener?.isConnected) opener.focus();
+      const target = returnRef.current?.() || opener;
+      if (target?.isConnected) target.focus();
     };
   }, [open]);
+  // Escape is handled here rather than only by the browser's cancel event: a rich text editor
+  // (ProseMirror) marks Escape as handled, which stops the browser from sending cancel. An open
+  // dialog inside this one closes itself, and only then does this dialog close.
+  const onKeyDown = (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const owner = e.target instanceof Element ? e.target.closest('dialog') : null;
+    if (owner !== ref.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onClose();
+  };
   const classes = ['dialog', wide && 'dialog-wide', sheet && 'sheet'].filter(Boolean).join(' ');
   // A sheet can also be pushed down by its header and let go: past a short distance it closes,
   // otherwise it springs back. The close button is left alone so a tap still closes it.
@@ -119,6 +135,7 @@ export function Dialog({ open, onClose, title, children, wide = false, sheet = f
       className={classes}
       tabIndex={sheet ? -1 : undefined}
       aria-labelledby={titleId}
+      onKeyDownCapture={onKeyDown}
       onCancel={(e) => { e.preventDefault(); if (e.target === ref.current) onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
     >

@@ -55,8 +55,68 @@ const summary = (b) => {
   }
 };
 
-// The email in a frame. Clicking a block selects it; the chosen one is outlined. The frame runs
-// no scripts of its own: this page listens to it from outside.
+// The preview frame has its own origin and may run only the one script below, which passes clicks
+// and key presses to this page and takes selections back. The frame's HTML is given a CSP that
+// allows that script alone, so nothing in the email can run. (A same-origin frame could be read
+// from here, but Safari won't run a listener this page attaches to a scriptless one.)
+const PREVIEW_STYLE = '.ob{cursor:pointer;position:relative}.ob:hover{outline:2px dashed #9db8f5;outline-offset:0;z-index:1}.ob-selected,.ob-selected:hover{outline:3px solid #2f6fed;outline-offset:0;z-index:2}';
+const PREVIEW_BRIDGE = `(function () {
+  var idOf = function (el) {
+    var b = el && el.closest && el.closest('.ob');
+    if (!b) return null;
+    var c = Array.prototype.slice.call(b.classList).filter(function (x) { return x.indexOf('obk-') === 0; })[0];
+    return c ? c.slice(4) : null;
+  };
+  document.addEventListener('click', function (e) {
+    e.preventDefault();
+    var id = idOf(e.target);
+    if (id) parent.postMessage({ type: 'block-click', id: id }, '*');
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    var key = String(e.key || '').toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    parent.postMessage({ type: 'history-key', key: key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }, '*');
+  });
+  window.addEventListener('scroll', function () {
+    parent.postMessage({ type: 'scroll', y: window.scrollY || 0 }, '*');
+  }, { passive: true });
+  window.addEventListener('message', function (e) {
+    if (e.source !== parent) return;
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'select') {
+      var old = document.querySelectorAll('.ob-selected');
+      for (var i = 0; i < old.length; i++) old[i].classList.remove('ob-selected');
+      var el = null;
+      if (typeof d.id === 'string' && d.id) {
+        var all = document.querySelectorAll('.ob');
+        for (var j = 0; j < all.length; j++) {
+          if (all[j].classList.contains('obk-' + d.id)) { el = all[j]; break; }
+        }
+      }
+      if (el) {
+        el.classList.add('ob-selected');
+        if (d.reveal) el.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (d.type === 'scroll') {
+      var y = Number(d.y);
+      if (isFinite(y)) window.scrollTo(0, y);
+    }
+  });
+})();`;
+function previewDoc(html) {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const head = `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${nonce}'"><style>${PREVIEW_STYLE}</style>`;
+  const script = `<script nonce="${nonce}">${PREVIEW_BRIDGE}</script>`;
+  let out = String(html || '');
+  out = /<head[^>]*>/i.test(out) ? out.replace(/<head[^>]*>/i, (tag) => `${tag}${head}`) : `${head}${out}`;
+  return /<\/body>/i.test(out) ? out.replace(/<\/body>(?![\s\S]*<\/body>)/i, (tag) => `${script}${tag}`) : `${out}${script}`;
+}
+
+// The email in a frame. Clicking a block selects it; the chosen one is outlined.
 function BlockPreview({ html, selected, onSelect, onKey, size }) {
   const frame = useRef(null);
   const scroll = useRef(0);
@@ -64,42 +124,37 @@ function BlockPreview({ html, selected, onSelect, onKey, size }) {
   selectRef.current = onSelect;
   const keyRef = useRef(onKey);
   keyRef.current = onKey;
+  const srcDoc = useMemo(() => previewDoc(html), [html]);
 
-  const mark = (doc, id, reveal) => {
-    if (!doc) return;
-    doc.querySelectorAll('.ob-selected').forEach((el) => el.classList.remove('ob-selected'));
-    const el = id && doc.querySelector(`.obk-${id}`);
-    if (el) {
-      el.classList.add('ob-selected');
-      if (reveal) el.scrollIntoView({ block: 'nearest' });
-    }
+  const send = (message) => {
+    try { frame.current?.contentWindow?.postMessage(message, '*'); } catch { /* the frame is gone */ }
   };
+
+  useEffect(() => {
+    const onMessage = (e) => {
+      if (!frame.current?.contentWindow || e.source !== frame.current.contentWindow) return;
+      const d = e.data;
+      if (!d || typeof d !== 'object') return;
+      if (d.type === 'block-click' && typeof d.id === 'string') selectRef.current(d.id);
+      else if (d.type === 'history-key' && typeof d.key === 'string') {
+        const { key, metaKey, ctrlKey, altKey, shiftKey } = d;
+        keyRef.current?.({ key, metaKey: Boolean(metaKey), ctrlKey: Boolean(ctrlKey), altKey: Boolean(altKey), shiftKey: Boolean(shiftKey), preventDefault() {} });
+      } else if (d.type === 'scroll' && Number.isFinite(d.y)) scroll.current = d.y;
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   const onLoad = () => {
-    const doc = frame.current?.contentDocument;
-    if (!doc) return;
-    const style = doc.createElement('style');
-    // Outlined just outside the block, and drawn above its neighbors, so a block's own
-    // background can't hide it.
-    style.textContent = '.ob{cursor:pointer;position:relative}.ob:hover{outline:2px dashed #9db8f5;outline-offset:0;z-index:1}.ob-selected,.ob-selected:hover{outline:3px solid #2f6fed;outline-offset:0;z-index:2}';
-    doc.head.appendChild(style);
-    doc.addEventListener('click', (e) => {
-      e.preventDefault();
-      const el = e.target.closest('.ob');
-      const id = el && [...el.classList].find((c) => c.startsWith('obk-'))?.slice(4);
-      if (id) selectRef.current(id);
-    });
-    doc.addEventListener('keydown', (e) => keyRef.current?.(e));
-    mark(doc, selected, false);
-    frame.current.contentWindow.scrollTo(0, scroll.current);
-    frame.current.contentWindow.addEventListener('scroll', () => { scroll.current = frame.current?.contentWindow?.scrollY || 0; });
+    send({ type: 'select', id: selected, reveal: false });
+    send({ type: 'scroll', y: scroll.current });
   };
 
-  useEffect(() => mark(frame.current?.contentDocument, selected, true), [selected]);
+  useEffect(() => { send({ type: 'select', id: selected, reveal: true }); }, [selected]);
 
   return (
     <FitStage size={size}>
-      <iframe ref={frame} className="preview-frame" title="Template preview" srcDoc={html} onLoad={onLoad} sandbox="allow-same-origin" />
+      <iframe ref={frame} className="preview-frame" title="Template preview" srcDoc={srcDoc} onLoad={onLoad} sandbox="allow-scripts" />
     </FitStage>
   );
 }
@@ -114,6 +169,7 @@ export default function BlockEditor({ template, brands, general }) {
   const { name, brandId, design } = doc;
   const [saved, setSaved] = useState(() => JSON.stringify(initial.doc));
   const phone = usePhone();
+  const blockListRef = useRef(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [tab, setTab] = useState('blocks');
   const [view, setView] = useState('edit');
@@ -327,10 +383,10 @@ export default function BlockEditor({ template, brands, general }) {
               <StyleSettings settings={design.settings} onChange={setSettings} brand={brand} />
             ) : (
               <>
-                <ol className="block-list" aria-label="Blocks, top to bottom">
+                <ol className="block-list" aria-label="Blocks, top to bottom" ref={blockListRef}>
                   {blocksList.map((b, i) => (
                     <li key={b.id} className={b.id === selected ? 'block-row block-on' : 'block-row'}>
-                      <button type="button" className="block-pick" onClick={() => pick(b.id)} aria-current={b.id === selected ? 'true' : undefined} aria-haspopup={phone ? 'dialog' : undefined} aria-expanded={phone && b.id === selected ? sheetOpen : undefined}>
+                      <button type="button" className="block-pick" data-block-id={b.id} onClick={() => pick(b.id)} aria-current={b.id === selected ? 'true' : undefined} aria-haspopup={phone ? 'dialog' : undefined} aria-expanded={phone && b.id === selected ? sheetOpen : undefined}>
                         <span className="block-type">{BLOCK_TYPES[b.type]}</span>
                         <span className="block-summary muted">{summary(b)}</span>
                       </button>
@@ -372,7 +428,13 @@ export default function BlockEditor({ template, brands, general }) {
         </div>
       </div>
       {phone && block && (
-        <Dialog open={sheetOpen} onClose={() => setSheetOpen(false)} title={BLOCK_TYPES[block.type]} sheet>
+        <Dialog
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title={BLOCK_TYPES[block.type]}
+          sheet
+          returnFocus={() => [...(blockListRef.current?.querySelectorAll('[data-block-id]') || [])].find((el) => el.dataset.blockId === block.id && el.getClientRects().length)}
+        >
           <div className="sheet-body stack">
             <BlockSettings look={design.settings.look} key={block.id} block={block} onChange={updateBlock} brand={brand} />
           </div>
